@@ -1,222 +1,61 @@
-import { useState } from 'react';
-import { ArrowDown, Check, Copy, ExternalLink, ShieldCheck, Terminal } from 'lucide-react';
+import { motion, useReducedMotion } from 'motion/react';
+import { Download } from 'lucide-react';
 import { BINARY_STATS } from '../data/wallData';
-
-const BUILD_COMMAND =
-  'cargo build --release\n# Output: target\\release\\ChalzWall.exe (687,616 B · 672 KB)';
+import { SPRING_MASCOT } from '../lib/motionTokens';
 
 export function FooterCta() {
-  const [copiedBuild, setCopiedBuild] = useState(false);
-  const [copiedSha, setCopiedSha] = useState(false);
-
-  const handleCopyBuild = async () => {
-    try {
-      await navigator.clipboard.writeText('cargo build --release');
-      setCopiedBuild(true);
-      window.setTimeout(() => setCopiedBuild(false), 1800);
-    } catch {
-      setCopiedBuild(false);
-    }
-  };
-
-  const handleCopySha = async () => {
-    try {
-      await navigator.clipboard.writeText(BINARY_STATS.sha256);
-      setCopiedSha(true);
-      window.setTimeout(() => setCopiedSha(false), 1800);
-    } catch {
-      setCopiedSha(false);
-    }
-  };
+  const reduceMotion = useReducedMotion();
 
   return (
-    <>
-      <section
-        id="download"
-        className="relative overflow-hidden border-t border-white/[0.08] py-20 sm:py-24"
-      >
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute left-1/2 top-0 h-[260px] w-[520px] -translate-x-1/2 rounded-full bg-[radial-gradient(ellipse_at_center,rgba(124,228,255,0.08)_0%,transparent_70%)] blur-2xl"
-        />
-
-        <div className="relative mx-auto flex max-w-3xl flex-col items-center px-4 text-center sm:px-6">
-          <img
+    <footer id="download" className="border-t border-white/[0.07] pb-12 pt-20 sm:pt-24">
+      <div className="mx-auto max-w-5xl px-4">
+        <div className="flex flex-col items-center text-center">
+          <motion.img
             src="/brand/chalzwall-logo.png"
             alt="ChalzWall"
             width={64}
             height={64}
-            className="h-16 w-16 object-contain drop-shadow-[0_12px_28px_rgba(0,0,0,0.65)]"
+            whileHover={reduceMotion ? undefined : { rotate: -4, scale: 1.04 }}
+            transition={SPRING_MASCOT}
+            className="mb-5 h-16 w-16 select-none object-contain drop-shadow-[0_14px_34px_rgba(0,0,0,0.65)]"
           />
 
-          <h2 className="mt-6 text-3xl font-bold tracking-[-0.03em] text-[#F4F6FB] sm:text-4xl">
-            Download or build ChalzWall.
+          <h2 className="text-2xl font-bold tracking-[-0.03em] text-zinc-100 sm:text-4xl">
+            Run ChalzWall on your desktop.
           </h2>
-
-          <p className="mt-3 max-w-xl text-sm leading-relaxed text-[#9EA6B5] sm:text-base">
-            Single portable {BINARY_STATS.exeSizeLabel} executable for Windows 10 &amp; 11 x64. Hardware DXVA decode, DirectComposition desktop layer, and 0 MB idle UI when closed.
+          <p className="mt-2.5 max-w-md text-sm text-zinc-400">
+            Single <code className="font-mono-tabular text-zinc-200">ChalzWall.exe</code> with{' '}
+            <code className="font-mono-tabular text-zinc-200">0 MB</code> closed-UI teardown and
+            smart auto-pause.
           </p>
 
-          {/* Primary Download & GitHub Release CTAs */}
-          <div className="mt-7 flex w-full flex-col items-stretch justify-center gap-3 sm:w-auto sm:flex-row sm:items-center">
+          <div className="mt-8 flex flex-col items-center">
             <a
               href={BINARY_STATS.downloadHref}
               download={BINARY_STATS.downloadFilename}
-              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[#EAEFF6] px-6 py-2.5 text-sm font-semibold text-[#08090B] shadow-[0_12px_32px_rgba(0,0,0,0.5)] transition-colors duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-white motion-safe:transition-[background-color,transform] motion-safe:active:scale-[0.97]"
+              className="inline-flex items-center gap-2 rounded-full bg-[#E4E4E7] px-5 py-2.5 text-sm font-semibold text-[#08090B] shadow-[0_12px_32px_rgba(0,0,0,0.65)] motion-safe:transition-colors motion-safe:duration-150 hover:bg-white motion-safe:active:scale-[0.98]"
             >
-              <ArrowDown className="h-4 w-4 shrink-0 stroke-[2.2]" />
-              <span>
-                Download for Windows ({BINARY_STATS.exeSizeLabel})
-              </span>
+              <Download className="h-4 w-4 stroke-[2.3]" />
+              <span>Download for Windows</span>
             </a>
 
-            <a
-              href={BINARY_STATS.releaseHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-white/[0.12] bg-[#0D0F13] px-5 py-2.5 text-sm font-medium text-[#F4F6FB] transition-colors duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:border-white/25 hover:bg-[#141820] motion-safe:transition-[background-color,border-color,transform] motion-safe:active:scale-[0.97]"
-            >
-              <span>GitHub Releases</span>
-              <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#7CE4FF]" />
-            </a>
-          </div>
-
-          {/* Exact Binary SHA-256 Verification Strip */}
-          <div className="mt-4 flex w-full max-w-xl flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#0B0D11]/90 px-3.5 py-2.5 text-left">
-            <div className="flex min-w-0 flex-1 items-center gap-2">
-              <ShieldCheck className="h-4 w-4 shrink-0 text-[#34D399]" />
-              <div className="min-w-0">
-                <span className="block text-[10px] font-medium uppercase tracking-wider text-[#7C8596]">
-                  SHA-256 ({BINARY_STATS.downloadFilename} · {BINARY_STATS.version})
-                </span>
-                <code className="font-mono-tabular block truncate text-[11px] text-[#F4F6FB]">
-                  {BINARY_STATS.sha256}
-                </code>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={handleCopySha}
-              aria-label="Copy SHA-256 checksum"
-              className="inline-flex min-h-[30px] shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.05] px-2.5 text-[11px] font-medium text-[#F4F6FB] transition-colors duration-150 hover:border-white/25 hover:bg-white/[0.1] motion-safe:active:scale-[0.97]"
-            >
-              {copiedSha ? (
-                <>
-                  <Check className="h-3 w-3 text-[#34D399]" />
-                  <span className="text-[#34D399]">Copied</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="h-3 w-3 text-[#9EA6B5]" />
-                  <span>Copy SHA-256</span>
-                </>
-              )}
-            </button>
-          </div>
-
-          {/* Build & Release Card (GPL-3.0-only source parity) */}
-          <div className="smoked-panel mt-5 w-full max-w-xl rounded-2xl p-5 text-left sm:p-6">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-3.5">
-              <div className="flex items-center gap-2">
-                <Terminal className="h-4 w-4 text-[#7CE4FF]" />
-                <span className="text-sm font-semibold text-[#F4F6FB]">
-                  Build from Rust Source
-                </span>
-              </div>
+            <p className="mt-3.5 text-xs text-zinc-500">
+              {BINARY_STATS.exeSizeLabel} · {BINARY_STATS.license} Unsigned Beta —{' '}
               <a
                 href={BINARY_STATS.releaseHref}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="font-mono-tabular rounded-full border border-[#34D399]/30 bg-[#34D399]/10 px-2.5 py-0.5 text-[11px] font-medium text-[#34D399] transition-colors hover:border-[#34D399]/50"
+                className="text-zinc-400 underline decoration-white/20 underline-offset-2 transition-colors hover:text-zinc-200"
               >
-                {BINARY_STATS.version} · {BINARY_STATS.license}
-              </a>
-            </div>
-
-            <div className="mt-4 grid grid-cols-3 gap-3 text-xs">
-              <div>
-                <span className="text-[10px] font-medium uppercase tracking-wider text-[#7C8596]">
-                  Binary Size
-                </span>
-                <p className="font-mono-tabular mt-1 font-semibold text-[#7CE4FF]">
-                  {BINARY_STATS.exeSizeLabel} ({BINARY_STATS.exeBytes.toLocaleString()} B)
-                </p>
-              </div>
-              <div>
-                <span className="text-[10px] font-medium uppercase tracking-wider text-[#7C8596]">
-                  Target Platform
-                </span>
-                <p className="font-mono-tabular mt-1 font-semibold text-[#F4F6FB]">
-                  Win10 / Win11 x64
-                </p>
-              </div>
-              <div>
-                <span className="text-[10px] font-medium uppercase tracking-wider text-[#7C8596]">
-                  Child Processes
-                </span>
-                <p className="font-mono-tabular mt-1 font-semibold text-[#34D399]">
-                  0 · Portable EXE
-                </p>
-              </div>
-            </div>
-
-            <div className="mt-4 overflow-hidden rounded-xl border border-white/[0.08] bg-[#08090B]">
-              <div className="flex items-center justify-between border-b border-white/[0.07] bg-[#10141C] px-3.5 py-2">
-                <span className="font-mono-tabular text-[11px] text-[#9EA6B5]">
-                  Build from Rust source
-                </span>
-                <button
-                  type="button"
-                  onClick={handleCopyBuild}
-                  aria-label="Copy cargo build command"
-                  className="inline-flex min-h-[28px] items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.05] px-2.5 text-[11px] font-medium text-[#F4F6FB] transition-colors duration-150 hover:border-white/25 hover:bg-white/[0.1] motion-safe:active:scale-[0.97]"
-                >
-                  {copiedBuild ? (
-                    <>
-                      <Check className="h-3 w-3 text-[#34D399]" />
-                      <span className="text-[#34D399]">Copied</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-3 w-3 text-[#9EA6B5]" />
-                      <span>Copy</span>
-                    </>
-                  )}
-                </button>
-              </div>
-              <pre className="font-mono-tabular overflow-x-auto p-3.5 text-xs leading-relaxed text-[#F4F6FB]">
-                <code>{BUILD_COMMAND}</code>
-              </pre>
-            </div>
-
-            <p className="mt-3 text-[11px] leading-relaxed text-[#7C8596]">
-              Distributed under{' '}
-              <a
-                href={BINARY_STATS.licenseHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="font-mono-tabular text-[#9EA6B5] underline decoration-white/20 underline-offset-4 transition-colors hover:text-[#7CE4FF]"
-              >
-                {BINARY_STATS.license}
-              </a>
-              . Source repository:{' '}
-              <a
-                href={BINARY_STATS.repoHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="font-mono-tabular text-[#9EA6B5] underline decoration-white/20 underline-offset-4 transition-colors hover:text-[#7CE4FF]"
-              >
-                github.com/chals1029/ChalzWall
+                verify SHA-256 on GitHub Releases
               </a>
               .
             </p>
           </div>
         </div>
-      </section>
 
-      <footer className="border-t border-white/[0.07] py-7">
-        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 px-4 text-xs text-[#7C8596] sm:flex-row sm:px-6">
-          <div className="flex items-center gap-2">
+        <div className="mt-16 flex flex-col items-center justify-between gap-2 border-t border-white/[0.07] pt-6 text-xs text-zinc-500 sm:flex-row">
+          <div className="flex items-center gap-2 text-zinc-400">
             <img
               src="/brand/chalzwall-logo.png"
               alt=""
@@ -224,46 +63,42 @@ export function FooterCta() {
               height={18}
               className="h-[18px] w-[18px] object-contain"
             />
-            <span className="font-medium text-[#9EA6B5]">ChalzWall</span>
-            <span>· Pure-Rust live wallpaper engine</span>
+            <span className="font-medium text-zinc-300">ChalzWall</span>
+            <span>· Built for Windows</span>
           </div>
 
-          <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
+          <div className="flex flex-wrap items-center justify-center gap-3 text-zinc-400">
             <a
               href={BINARY_STATS.repoHref}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex min-h-[44px] items-center text-[#9EA6B5] transition-colors duration-150 hover:text-[#7CE4FF] sm:min-h-0"
+              className="transition-colors duration-150 hover:text-zinc-100"
             >
-              Source
+              GitHub
             </a>
+            <span aria-hidden="true" className="text-zinc-600">·</span>
             <a
-              href={BINARY_STATS.releaseHref}
+              href={`${BINARY_STATS.repoHref}/blob/main/PRIVACY.md`}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex min-h-[44px] items-center text-[#9EA6B5] transition-colors duration-150 hover:text-[#7CE4FF] sm:min-h-0"
+              className="transition-colors duration-150 hover:text-zinc-100"
             >
-              {BINARY_STATS.version} Release
+              Privacy
             </a>
-            <a
-              href={BINARY_STATS.chalzDockHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex min-h-[44px] items-center text-[#9EA6B5] transition-colors duration-150 hover:text-[#7CE4FF] sm:min-h-0"
-            >
-              ChalzDock
-            </a>
+            <span aria-hidden="true" className="text-zinc-600">·</span>
             <a
               href={BINARY_STATS.licenseHref}
               target="_blank"
               rel="noopener noreferrer"
-              className="font-mono-tabular inline-flex min-h-[44px] items-center text-[#9EA6B5] transition-colors duration-150 hover:text-[#7CE4FF] sm:min-h-0"
+              className="transition-colors duration-150 hover:text-zinc-100"
             >
               {BINARY_STATS.license}
             </a>
+            <span aria-hidden="true" className="text-zinc-600">·</span>
+            <span className="text-zinc-500">© 2026 ChalzWall</span>
           </div>
         </div>
-      </footer>
-    </>
+      </div>
+    </footer>
   );
 }
