@@ -62,12 +62,16 @@ use crate::sys::thumbnails::{
     browse_for_video, is_startup_enabled, is_supported_video_path, set_startup_enabled,
     ThumbnailLoader,
 };
-use crate::sys::tray::{create_app_icon, TrayCommand, TrayIcon, WM_TRAY_CALLBACK};
+use crate::sys::tray::{create_app_icon, TrayCommand, TrayIcon, UpdateTrayState, WM_TRAY_CALLBACK};
+use crate::sys::updater::{self, InstallableUpdate, StagedUpdate, UpdateStatus};
 use crate::ui::library::{
     compute_layout, fitted_ui_scale, is_header_drag_zone, LibraryView, Tab, UiEvent,
 };
 
 const WM_APP_BROWSE_DONE: u32 = WM_APP + 1;
+const WM_APP_UPDATE_DONE: u32 = WM_APP + 2;
+const FIRST_UPDATE_CHECK: Duration = Duration::from_secs(5);
+const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 const WTS_SESSION_LOCK: usize = 0x7;
 const WTS_SESSION_UNLOCK: usize = 0x8;
 
@@ -88,6 +92,17 @@ struct BrowseResult {
     path: Option<PathBuf>,
 }
 
+enum UpdateResult {
+    Checked {
+        quiet: bool,
+        result: Result<Option<InstallableUpdate>, String>,
+    },
+    Staged {
+        version: String,
+        result: Result<StagedUpdate, String>,
+    },
+}
+
 #[derive(Debug)]
 enum AppEvent {
     OpenLibrary,
@@ -95,6 +110,7 @@ enum AppEvent {
     SessionLock(bool),
     DisplayChange,
     BrowseDone,
+    UpdateDone,
     UiMouseMove(f32, f32),
     UiMouseDown(f32, f32),
     UiMouseUp(f32, f32),
@@ -215,11 +231,126 @@ struct AppState {
     browse_owner_raw: Option<isize>,
     browse_tx: mpsc::Sender<BrowseResult>,
     browse_rx: Receiver<BrowseResult>,
+    update_tx: mpsc::Sender<UpdateResult>,
+    update_rx: Receiver<UpdateResult>,
+    update_status: UpdateStatus,
+    available_update: Option<InstallableUpdate>,
+    next_auto_check: Instant,
     ui_recovery_attempted: bool,
     quit_requested: bool,
 }
 
 impl AppState {
+    fn update_busy(&self) -> bool {
+        matches!(
+            self.update_status,
+            UpdateStatus::Checking | UpdateStatus::Downloading(_) | UpdateStatus::Installing(_)
+        )
+    }
+
+    fn spawn_update_task(
+        &self,
+        task: impl FnOnce() -> UpdateResult + Send + 'static,
+    ) -> Result<(), String> {
+        let tx = self.update_tx.clone();
+        let hwnd = self.tray_hwnd.0 as isize;
+        std::thread::Builder::new()
+            .name("ChalzWall updater".into())
+            .spawn(move || {
+                if tx.send(task()).is_ok() {
+                    unsafe {
+                        let _ = PostMessageW(
+                            HWND(hwnd as *mut _),
+                            WM_APP_UPDATE_DONE,
+                            WPARAM(0),
+                            LPARAM(0),
+                        );
+                    }
+                }
+            })
+            .map(|_| ())
+            .map_err(|err| format!("Start update worker: {err}"))
+    }
+
+    fn set_update_status(&mut self, status: UpdateStatus, notify: bool) {
+        self.update_status = status;
+        self.dirty = true;
+        self.update_tray_tooltip();
+        if notify {
+            match &self.update_status {
+                UpdateStatus::UpToDate => self.tray.notify_update("ChalzWall is up to date."),
+                UpdateStatus::Available(info) => self.tray.notify_update(&format!(
+                    "ChalzWall v{} is available from the tray menu.",
+                    info.version
+                )),
+                UpdateStatus::Error(err) => self.tray.notify_update(err),
+                _ => {}
+            }
+        }
+    }
+
+    fn check_for_updates(&mut self, quiet: bool) {
+        if self.update_busy() {
+            return;
+        }
+        self.next_auto_check = Instant::now() + UPDATE_CHECK_INTERVAL;
+        match self.spawn_update_task(move || UpdateResult::Checked {
+            quiet,
+            result: updater::check_latest_release(),
+        }) {
+            Ok(()) => self.set_update_status(UpdateStatus::Checking, false),
+            Err(err) => self.set_update_status(UpdateStatus::Error(err), !quiet),
+        }
+    }
+
+    fn install_update(&mut self) {
+        if self.update_busy() {
+            return;
+        }
+        let Some(info) = self.available_update.clone() else {
+            return;
+        };
+        let version = info.release().version.clone();
+        let staged_version = version.clone();
+        match self.spawn_update_task(move || UpdateResult::Staged {
+            result: updater::download_and_stage_update(&info),
+            version: staged_version,
+        }) {
+            Ok(()) => self.set_update_status(UpdateStatus::Downloading(version), false),
+            Err(err) => self.set_update_status(UpdateStatus::Error(err), true),
+        }
+    }
+
+    fn handle_update_done(&mut self) {
+        while let Ok(result) = self.update_rx.try_recv() {
+            match result {
+                UpdateResult::Checked { quiet, result } => {
+                    self.available_update = None;
+                    let status = match result {
+                        Ok(Some(update)) => {
+                            let status = UpdateStatus::Available(update.release().clone());
+                            self.available_update = Some(update);
+                            status
+                        }
+                        Ok(None) => UpdateStatus::UpToDate,
+                        Err(err) => UpdateStatus::Error(err),
+                    };
+                    self.set_update_status(status, !quiet);
+                }
+                UpdateResult::Staged { version, result } => {
+                    let result = result.and_then(|staged| {
+                        self.set_update_status(UpdateStatus::Installing(version), false);
+                        updater::launch_apply_helper(&staged)
+                    });
+                    match result {
+                        Ok(()) => self.quit_requested = true,
+                        Err(err) => self.set_update_status(UpdateStatus::Error(err), true),
+                    }
+                }
+            }
+        }
+    }
+
     fn open_or_focus_ui(&mut self) {
         if let Some(ui) = &self.ui {
             unsafe {
@@ -458,6 +589,8 @@ impl AppState {
                 }
                 self.dirty = true;
             }
+            TrayCommand::CheckUpdates => self.check_for_updates(false),
+            TrayCommand::InstallUpdate => self.install_update(),
             TrayCommand::Quit => {
                 self.quit_requested = true;
                 unsafe {
@@ -510,6 +643,14 @@ impl AppState {
                 let _ = set_startup_enabled(enabled);
                 self.dirty = true;
             }
+            UiEvent::CheckForUpdates => self.check_for_updates(false),
+            UiEvent::InstallUpdate => self.install_update(),
+            UiEvent::ToggleAutoCheckUpdates(enabled) => {
+                self.cfg.auto_check_updates = enabled;
+                self.next_auto_check = Instant::now() + FIRST_UPDATE_CHECK;
+                self.cfg.save();
+                self.dirty = true;
+            }
             UiEvent::OpenConfigFolder => {
                 if let Some(dir) = AppConfig::config_path().parent() {
                     let _ = std::fs::create_dir_all(dir);
@@ -551,7 +692,19 @@ impl AppState {
                 let paused = self.cfg.paused_manual || self.auto_pause_reason.is_some();
                 let muted = self.cfg.muted;
                 let startup = is_startup_enabled();
-                if let Some(cmd) = self.tray.show_context_menu(paused, muted, startup) {
+                let update = match self.update_status {
+                    UpdateStatus::Checking => UpdateTrayState::Busy(w!("Checking for Updates...")),
+                    UpdateStatus::Downloading(_) | UpdateStatus::Installing(_) => {
+                        UpdateTrayState::Busy(w!("Updating ChalzWall..."))
+                    }
+                    _ => self
+                        .available_update
+                        .as_ref()
+                        .map_or(UpdateTrayState::Idle, |update| {
+                            UpdateTrayState::Available(&update.release().version)
+                        }),
+                };
+                if let Some(cmd) = self.tray.show_context_menu(paused, muted, startup, update) {
                     self.handle_tray_command(cmd);
                 }
             }
@@ -563,6 +716,7 @@ impl AppState {
             }
             AppEvent::DisplayChange => self.on_display_change(),
             AppEvent::BrowseDone => self.handle_browse_done(),
+            AppEvent::UpdateDone => self.handle_update_done(),
             AppEvent::UiMouseMove(px, py) => {
                 if let Some(ui) = &mut self.ui {
                     let ev = ui.view.on_mouse_move(px, py, &mut self.cfg, &self.monitors);
@@ -688,6 +842,17 @@ impl AppState {
     }
 
     fn update_tray_tooltip(&self) {
+        match &self.update_status {
+            UpdateStatus::Downloading(version) => {
+                self.tray.set_tooltip(&format!("ChalzWall — Downloading v{version}"));
+                return;
+            }
+            UpdateStatus::Installing(version) => {
+                self.tray.set_tooltip(&format!("ChalzWall — Installing v{version}"));
+                return;
+            }
+            _ => {}
+        }
         let tip = match self.current_playback_state() {
             PlaybackState::Playing => "ChalzWall — Playing",
             PlaybackState::PausedAuto(PauseReason::Maximized) => {
@@ -707,12 +872,17 @@ impl AppState {
 }
 
 fn main() {
+    if let Some(code) = updater::apply_update_exit_code() {
+        std::process::exit(code);
+    }
+
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
     let _com = ComGuard(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok() });
 
     let show_library_msg = unsafe { RegisterWindowMessageW(w!("ChalzWall_ShowLibrary")) };
+    let update_guard = updater::lock_startup_against_update();
     let mutex = unsafe { CreateMutexW(None, false, w!("Global\\ChalzWall_SingleInstance")) };
     if let Ok(handle) = &mutex {
         if unsafe { windows::Win32::Foundation::GetLastError() } == ERROR_ALREADY_EXISTS {
@@ -723,6 +893,8 @@ fn main() {
             return;
         }
     }
+    drop(update_guard);
+    std::thread::spawn(updater::cleanup_stale_staging);
 
     let cfg = AppConfig::load();
     let monitors = enumerate_monitors();
@@ -779,6 +951,7 @@ fn main() {
     }
 
     let (browse_tx, browse_rx) = mpsc::channel();
+    let (update_tx, update_rx) = mpsc::channel();
     let first_run_empty = cfg.library.is_empty();
 
     let mut state = AppState {
@@ -802,12 +975,18 @@ fn main() {
         browse_owner_raw: None,
         browse_tx,
         browse_rx,
+        update_tx,
+        update_rx,
+        update_status: UpdateStatus::Idle,
+        available_update: None,
+        next_auto_check: Instant::now() + FIRST_UPDATE_CHECK,
         ui_recovery_attempted: false,
         quit_requested: false,
     };
 
     state.apply_active_wallpaper();
     state.update_tray_tooltip();
+    updater::signal_update_ready();
     if first_run_empty {
         state.open_or_focus_ui();
     }
@@ -832,9 +1011,16 @@ fn main() {
 
         for ev in bridge.drain() {
             state.handle_app_event(ev);
+            if state.quit_requested {
+                break;
+            }
         }
         if state.quit_requested {
             break;
+        }
+
+        if state.cfg.auto_check_updates && Instant::now() >= state.next_auto_check {
+            state.check_for_updates(true);
         }
 
         if state.player.tick_media() {
@@ -881,10 +1067,14 @@ fn main() {
                 state.dirty = true;
             }
             if state.dirty {
-                match ui
-                    .view
-                    .render(gfx, &state.cfg, &state.monitors, playback, &state.thumbs)
-                {
+                match ui.view.render(
+                    gfx,
+                    &state.cfg,
+                    &state.monitors,
+                    playback,
+                    &state.thumbs,
+                    &state.update_status,
+                ) {
                     Ok(()) => {
                         state.dirty = false;
                         state.ui_recovery_attempted = false;
@@ -1091,6 +1281,10 @@ unsafe extern "system" fn tray_wnd_proc(
             }
             WM_APP_BROWSE_DONE => {
                 bridge.push(AppEvent::BrowseDone);
+                return LRESULT(0);
+            }
+            WM_APP_UPDATE_DONE => {
+                bridge.push(AppEvent::UpdateDone);
                 return LRESULT(0);
             }
             _ => {}

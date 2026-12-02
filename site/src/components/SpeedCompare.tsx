@@ -89,7 +89,7 @@ export function SpeedCompare() {
             />
             <div>
               <h2 className="text-2xl font-bold tracking-[-0.03em] text-[#F4F6FB] sm:text-4xl">
-                672 KB binary. Zero browser overhead.
+                856 KB binary. Zero browser overhead.
               </h2>
               <p className="mt-1.5 text-sm text-[#9EA6B5]">
                 Verified ChalzWall binary &amp; runtime targets versus Chromium/CEF and .NET/WebView2 + mpv architectures.
@@ -354,16 +354,16 @@ export function SpeedCompare() {
           </div>
           <div className="flex items-center gap-2">
             <ShieldCheck className="h-4 w-4 shrink-0 text-[#58B8FF]" />
-            <span>0 network sockets · Win32 ShellExecuteW</span>
+            <span>Zero telemetry · Optional SHA-256 updates</span>
           </div>
         </div>
 
         <p className="mt-4 flex items-start gap-2 text-[11px] leading-relaxed text-[#7C8596]">
           <Cpu className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#7C8596]" />
           <span>
-            Methodology: Binary size (687,616 bytes / 672 KB) is measured from the compiled{' '}
+            Methodology: Binary size (876,544 bytes / 856 KB) is measured from the compiled{' '}
             <span className="font-mono-tabular text-[#9EA6B5]">ChalzWall.exe</span>{' '}
-            v0.1.0-beta release artifact. RAM &amp; CPU targets reflect native Media Foundation DXVA playback and vary by video resolution and GPU driver.
+            v0.1.1-beta release artifact. RAM &amp; CPU targets reflect native Media Foundation DXVA playback and vary by video resolution and GPU driver.
           </span>
         </p>
       </div>

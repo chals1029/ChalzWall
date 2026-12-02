@@ -1,14 +1,14 @@
-use windows::core::w;
+use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject, HBITMAP};
 use windows::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-    NOTIFYICONDATAW,
+    Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE,
+    NIM_MODIFY, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos,
     GetSystemMetrics, PostMessageW, SetForegroundWindow, TrackPopupMenuEx, HICON, ICONINFO,
-    MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, SM_CXICON, TPM_BOTTOMALIGN,
+    MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, SM_CXICON, TPM_BOTTOMALIGN,
     TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTALIGN, WM_NULL,
 };
 
@@ -26,6 +26,8 @@ const IDM_TOGGLE_PAUSE: usize = 1003;
 const IDM_TOGGLE_MUTE: usize = 1004;
 const IDM_TOGGLE_STARTUP: usize = 1005;
 const IDM_QUIT: usize = 1006;
+const IDM_CHECK_UPDATES: usize = 1007;
+const IDM_INSTALL_UPDATE: usize = 1008;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayCommand {
@@ -34,7 +36,15 @@ pub enum TrayCommand {
     TogglePause,
     ToggleMute,
     ToggleStartup,
+    CheckUpdates,
+    InstallUpdate,
     Quit,
+}
+
+pub enum UpdateTrayState<'a> {
+    Idle,
+    Busy(PCWSTR),
+    Available(&'a str),
 }
 
 pub struct TrayIcon {
@@ -86,6 +96,7 @@ impl TrayIcon {
         paused: bool,
         muted: bool,
         startup: bool,
+        update: UpdateTrayState<'_>,
     ) -> Option<TrayCommand> {
         unsafe {
             let Ok(menu) = CreatePopupMenu() else {
@@ -114,6 +125,21 @@ impl TrayIcon {
                 w!("Launch at Startup"),
             );
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+            match update {
+                UpdateTrayState::Idle => {
+                    let _ = AppendMenuW(menu, MF_STRING, IDM_CHECK_UPDATES, w!("Check for Updates"));
+                }
+                UpdateTrayState::Busy(label) => {
+                    let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, label);
+                }
+                UpdateTrayState::Available(version) => {
+                    let label: Vec<u16> = format!("Update to v{version}...")
+                        .encode_utf16()
+                        .chain([0])
+                        .collect();
+                    let _ = AppendMenuW(menu, MF_STRING, IDM_INSTALL_UPDATE, PCWSTR(label.as_ptr()));
+                }
+            }
             let _ = AppendMenuW(menu, MF_STRING, IDM_QUIT, w!("Quit ChalzWall"));
 
             let mut pt = POINT::default();
@@ -137,9 +163,27 @@ impl TrayIcon {
                 IDM_TOGGLE_PAUSE => Some(TrayCommand::TogglePause),
                 IDM_TOGGLE_MUTE => Some(TrayCommand::ToggleMute),
                 IDM_TOGGLE_STARTUP => Some(TrayCommand::ToggleStartup),
+                IDM_CHECK_UPDATES => Some(TrayCommand::CheckUpdates),
+                IDM_INSTALL_UPDATE => Some(TrayCommand::InstallUpdate),
                 IDM_QUIT => Some(TrayCommand::Quit),
                 _ => None,
             }
+        }
+    }
+
+    pub fn notify_update(&self, text: &str) {
+        let mut nid = NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: self.hwnd,
+            uID: TRAY_ICON_ID,
+            uFlags: NIF_INFO,
+            dwInfoFlags: NIIF_INFO,
+            ..Default::default()
+        };
+        write_wide_tip(&mut nid.szInfoTitle, "ChalzWall Updates");
+        write_wide_tip(&mut nid.szInfo, text);
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
         }
     }
 }
@@ -159,9 +203,10 @@ impl Drop for TrayIcon {
     }
 }
 
-fn write_wide_tip(buf: &mut [u16; 128], text: &str) {
+fn write_wide_tip(buf: &mut [u16], text: &str) {
     buf.fill(0);
-    for (dst, ch) in buf.iter_mut().take(127).zip(text.encode_utf16()) {
+    let capacity = buf.len().saturating_sub(1);
+    for (dst, ch) in buf.iter_mut().take(capacity).zip(text.encode_utf16()) {
         *dst = ch;
     }
 }

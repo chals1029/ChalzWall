@@ -202,7 +202,7 @@ export function EngineFeatures() {
               </span>
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-[#9EA6B5]">
-              All five custom mascots live inside the compiled 672 KB binary—no external icon folders or asset packs required.
+              All five custom mascots live inside the compiled 856 KB binary—no external icon folders or asset packs required.
             </p>
 
             <div
@@ -265,7 +265,7 @@ export function EngineFeatures() {
               <Shield className="h-4 w-4 text-[#34D399]" />
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-[#9EA6B5]">
-              Zero network sockets, zero shell command injection (
+              Zero telemetry, optional SHA-256 verified GitHub updates, zero shell command injection (
               <span className="font-mono-tabular text-[#F4F6FB]">ShellExecuteW</span> only), and auditable{' '}
               <span className="font-mono-tabular text-[#F4F6FB]">GPL-3.0-only</span> Rust source.
             </p>

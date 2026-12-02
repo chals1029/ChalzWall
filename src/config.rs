@@ -47,6 +47,8 @@ pub struct AppConfig {
     pub pause_on_maximized: bool,
     pub pause_on_fullscreen: bool,
     pub pause_on_battery: bool,
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
     pub fit_mode: FitMode,
     pub monitor_target: MonitorTarget,
 }
@@ -62,10 +64,15 @@ impl Default for AppConfig {
             pause_on_maximized: true,
             pause_on_fullscreen: true,
             pause_on_battery: true,
+            auto_check_updates: default_true(),
             fit_mode: FitMode::Fill,
             monitor_target: MonitorTarget::All,
         }
     }
+}
+
+fn default_true() -> bool {
+    true
 }
 
 pub(crate) fn clamp_volume(volume: f32) -> f32 {
@@ -219,12 +226,15 @@ mod tests {
         config.save_to(&path).unwrap();
         assert_eq!(AppConfig::load_from(&path).volume, 1.0);
         config.volume = -0.25;
+        config.auto_check_updates = false;
         config.save_to(&path).unwrap();
         let loaded = AppConfig::load_from(&path);
         assert_eq!(loaded.volume, 0.0);
         assert!(!loaded.muted);
+        assert!(!loaded.auto_check_updates);
         fs::write(&path, r#"{"volume":0.5}"#).unwrap();
         assert!(AppConfig::load_from(&path).pause_on_battery);
+        assert!(AppConfig::load_from(&path).auto_check_updates);
         fs::write(&path, b"invalid").unwrap();
         assert!(AppConfig::load_from(&path).muted);
         fs::remove_dir_all(dir).unwrap();

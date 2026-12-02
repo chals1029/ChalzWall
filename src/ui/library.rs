@@ -16,6 +16,7 @@ use crate::desktop::{target_rect_for, MonitorInfo};
 use crate::gfx::dcomp::{point_in_rect, rect_f, CompositionSurface, GfxContext};
 use crate::media::{PauseReason, PlaybackState};
 use crate::sys::thumbnails::ThumbnailLoader;
+use crate::sys::updater::{UpdateInfo, UpdateStatus};
 
 pub const BASE_W: u32 = 860;
 pub const BASE_H: u32 = 560;
@@ -100,6 +101,10 @@ pub enum HitAction {
     ToggleAutoPauseFullscreen,
     ToggleAutoPauseBattery,
     ToggleStartup,
+    GeneralCheckUpdates,
+    GeneralInstallUpdate,
+    GeneralAutoUpdateToggle,
+    SidebarUpdatePill,
     OpenConfigFolder,
     QuitApp,
 }
@@ -114,6 +119,9 @@ pub enum UiEvent {
     VolumeChanged(f32),
     VolumeCommitted,
     StartupToggled(bool),
+    CheckForUpdates,
+    InstallUpdate,
+    ToggleAutoCheckUpdates(bool),
     OpenConfigFolder,
     QuitRequested,
 }
@@ -122,6 +130,7 @@ pub enum UiEvent {
 pub struct LayoutSnapshot {
     pub tab: Tab,
     pub nav_rects: [(Tab, D2D_RECT_F); 4],
+    pub sidebar_update_pill_rect: D2D_RECT_F,
     pub dock_card_rect: D2D_RECT_F,
     pub play_btn_rect: D2D_RECT_F,
     pub mute_btn_rect: D2D_RECT_F,
@@ -147,6 +156,9 @@ pub struct LayoutSnapshot {
     pub toggle_battery_rect: D2D_RECT_F,
     // General
     pub brand_card_rect: D2D_RECT_F,
+    pub updates_card_rect: D2D_RECT_F,
+    pub update_action_rect: D2D_RECT_F,
+    pub toggle_auto_update_rect: D2D_RECT_F,
     pub prefs_card_rect: D2D_RECT_F,
     pub toggle_startup_rect: D2D_RECT_F,
     pub toggle_mute_rect: D2D_RECT_F,
@@ -161,6 +173,7 @@ pub fn compute_layout(tab: Tab, multi_monitor: bool) -> LayoutSnapshot {
         (Tab::Performance, rect_f(12.0, 160.0, 176.0, 38.0)),
         (Tab::General, rect_f(12.0, 203.0, 176.0, 38.0)),
     ];
+    let sidebar_update_pill_rect = rect_f(12.0, 424.0, 176.0, 32.0);
     let dock_card_rect = rect_f(12.0, 464.0, 176.0, 84.0);
     let play_btn_rect = rect_f(20.0, 508.0, 76.0, 30.0);
     let mute_btn_rect = rect_f(104.0, 508.0, 76.0, 30.0);
@@ -214,16 +227,20 @@ pub fn compute_layout(tab: Tab, multi_monitor: bool) -> LayoutSnapshot {
     let toggle_battery_rect = rect_f(776.0, 349.5, 38.0, 21.0);
 
     // General tab
-    let brand_card_rect = rect_f(STAGE_X, 64.0, STAGE_W, 68.0);
-    let prefs_card_rect = rect_f(STAGE_X, 172.0, STAGE_W, 186.0);
-    let toggle_startup_rect = rect_f(776.0, 192.5, 38.0, 21.0);
-    let toggle_mute_rect = rect_f(776.0, 254.5, 38.0, 21.0);
-    let open_config_rect = rect_f(740.0, 313.0, 74.0, 28.0);
-    let quit_btn_rect = rect_f(698.0, 382.0, 134.0, 34.0);
+    let brand_card_rect = rect_f(STAGE_X, 64.0, STAGE_W, 64.0);
+    let updates_card_rect = rect_f(STAGE_X, 160.0, STAGE_W, 112.0);
+    let update_action_rect = rect_f(726.0, 174.0, 88.0, 28.0);
+    let toggle_auto_update_rect = rect_f(776.0, 233.5, 38.0, 21.0);
+    let prefs_card_rect = rect_f(STAGE_X, 306.0, STAGE_W, 162.0);
+    let toggle_startup_rect = rect_f(776.0, 322.5, 38.0, 21.0);
+    let toggle_mute_rect = rect_f(776.0, 376.5, 38.0, 21.0);
+    let open_config_rect = rect_f(740.0, 427.0, 74.0, 28.0);
+    let quit_btn_rect = rect_f(698.0, 492.0, 134.0, 34.0);
 
     LayoutSnapshot {
         tab,
         nav_rects,
+        sidebar_update_pill_rect,
         dock_card_rect,
         play_btn_rect,
         mute_btn_rect,
@@ -245,6 +262,9 @@ pub fn compute_layout(tab: Tab, multi_monitor: bool) -> LayoutSnapshot {
         toggle_fullscreen_rect,
         toggle_battery_rect,
         brand_card_rect,
+        updates_card_rect,
+        update_action_rect,
+        toggle_auto_update_rect,
         prefs_card_rect,
         toggle_startup_rect,
         toggle_mute_rect,
@@ -280,6 +300,10 @@ pub fn volume_from_x(px: f32, capsule: D2D_RECT_F) -> f32 {
     ((px - track_left) / span).clamp(0.0, 1.0)
 }
 
+fn update_has_checksum(info: &UpdateInfo) -> bool {
+    info.checksum_url.is_some()
+}
+
 pub fn hit_test(
     px: f32,
     py: f32,
@@ -287,6 +311,7 @@ pub fn hit_test(
     items: &[WallpaperItem],
     scroll_y: f32,
     rendered_hover_card: Option<usize>,
+    update_status: &UpdateStatus,
 ) -> Option<HitAction> {
     if point_in_rect(px, py, layout.close_rect) {
         return Some(HitAction::CloseWindow);
@@ -300,6 +325,13 @@ pub fn hit_test(
         if point_in_rect(px, py, *r) {
             return Some(HitAction::SwitchTab(*tab));
         }
+    }
+    if matches!(
+        update_status,
+        UpdateStatus::Available(info) if update_has_checksum(info)
+    ) && point_in_rect(px, py, layout.sidebar_update_pill_rect)
+    {
+        return Some(HitAction::SidebarUpdatePill);
     }
     if !items.is_empty() && point_in_rect(px, py, layout.play_btn_rect) {
         return Some(HitAction::TogglePause);
@@ -368,6 +400,23 @@ pub fn hit_test(
             }
         }
         Tab::General => {
+            if point_in_rect(px, py, layout.update_action_rect) {
+                match update_status {
+                    UpdateStatus::Idle | UpdateStatus::UpToDate | UpdateStatus::Error(_) => {
+                        return Some(HitAction::GeneralCheckUpdates);
+                    }
+                    UpdateStatus::Available(info) if update_has_checksum(info) => {
+                        return Some(HitAction::GeneralInstallUpdate);
+                    }
+                    UpdateStatus::Available(_)
+                    | UpdateStatus::Checking
+                    | UpdateStatus::Downloading(_)
+                    | UpdateStatus::Installing(_) => {}
+                }
+            }
+            if point_in_rect(px, py, layout.toggle_auto_update_rect) {
+                return Some(HitAction::GeneralAutoUpdateToggle);
+            }
             if point_in_rect(px, py, layout.toggle_startup_rect) {
                 return Some(HitAction::ToggleStartup);
             }
@@ -419,6 +468,7 @@ pub struct InteractionState {
     pub rendered_hover_card: Option<usize>,
     pub dragging_volume: bool,
     pub startup_enabled: bool,
+    pub update_status: UpdateStatus,
 }
 
 impl InteractionState {
@@ -432,6 +482,7 @@ impl InteractionState {
             rendered_hover_card: None,
             dragging_volume: false,
             startup_enabled,
+            update_status: UpdateStatus::Idle,
         }
     }
 
@@ -508,6 +559,7 @@ impl InteractionState {
             &cfg.library,
             self.scroll_y,
             self.rendered_hover_card,
+            &self.update_status,
         );
         if self.hovered_card_index(&cfg.library) != self.rendered_hover_card {
             self.rendered_hover_card = None;
@@ -530,6 +582,7 @@ impl InteractionState {
             &cfg.library,
             self.scroll_y,
             self.rendered_hover_card,
+            &self.update_status,
         );
         self.pressed_action = action.clone();
 
@@ -567,6 +620,7 @@ impl InteractionState {
             &cfg.library,
             self.scroll_y,
             self.rendered_hover_card,
+            &self.update_status,
         );
         let action = match (pressed, released) {
             (Some(p), Some(r)) if p == r => p,
@@ -646,6 +700,26 @@ impl InteractionState {
             HitAction::ToggleStartup => {
                 self.startup_enabled = !self.startup_enabled;
                 Some(UiEvent::StartupToggled(self.startup_enabled))
+            }
+            HitAction::GeneralCheckUpdates => match self.update_status {
+                UpdateStatus::Idle | UpdateStatus::UpToDate | UpdateStatus::Error(_) => {
+                    Some(UiEvent::CheckForUpdates)
+                }
+                _ => None,
+            },
+            HitAction::GeneralInstallUpdate | HitAction::SidebarUpdatePill => {
+                if matches!(
+                    &self.update_status,
+                    UpdateStatus::Available(info) if update_has_checksum(info)
+                ) {
+                    Some(UiEvent::InstallUpdate)
+                } else {
+                    None
+                }
+            }
+            HitAction::GeneralAutoUpdateToggle => {
+                cfg.auto_check_updates = !cfg.auto_check_updates;
+                Some(UiEvent::ToggleAutoCheckUpdates(cfg.auto_check_updates))
             }
             HitAction::OpenConfigFolder => Some(UiEvent::OpenConfigFolder),
             HitAction::QuitApp => Some(UiEvent::QuitRequested),
@@ -978,8 +1052,10 @@ impl LibraryView {
         monitors: &[MonitorInfo],
         playback: PlaybackState,
         thumbs: &ThumbnailLoader,
+        update_status: &UpdateStatus,
     ) -> std::result::Result<(), String> {
         self.sync_missing_cache(&cfg.library);
+        self.input.update_status = update_status.clone();
         let layout = compute_layout(self.input.tab, monitors.len() > 1);
         self.surface.begin_draw()?;
 
@@ -997,7 +1073,7 @@ impl LibraryView {
         self.surface
             .draw_line(200.5, 0.0, 200.5, BASE_H as f32, 1.0, PANE_DIVIDER);
 
-        self.render_sidebar(&layout, cfg, playback);
+        self.render_sidebar(&layout, cfg, playback, update_status);
         self.render_stage_header(&layout, cfg.library.is_empty());
 
         match self.input.tab {
@@ -1012,7 +1088,7 @@ impl LibraryView {
             }
             Tab::General => {
                 self.input.rendered_hover_card = None;
-                self.render_general_tab(&layout, cfg);
+                self.render_general_tab(&layout, cfg, update_status);
             }
         }
 
@@ -1033,7 +1109,13 @@ impl LibraryView {
         self.surface.end_draw()
     }
 
-    fn render_sidebar(&self, layout: &LayoutSnapshot, cfg: &AppConfig, playback: PlaybackState) {
+    fn render_sidebar(
+        &self,
+        layout: &LayoutSnapshot,
+        cfg: &AppConfig,
+        playback: PlaybackState,
+        update_status: &UpdateStatus,
+    ) {
         let s = &self.surface;
 
         // Brand lockup (y: 16..56)
@@ -1089,6 +1171,9 @@ impl LibraryView {
                 if active { TEXT_HERO } else { TEXT_MUTED },
             );
         }
+
+        // Contextual Sidebar Update Pill (above Bottom Docked Telemetry Card)
+        self.render_sidebar_update_pill(layout.sidebar_update_pill_rect, update_status);
 
         // Bottom docked playback & telemetry card
         let dock = layout.dock_card_rect;
@@ -1185,6 +1270,84 @@ impl LibraryView {
             cfg.muted,
             sp_col,
         );
+    }
+
+    fn render_sidebar_update_pill(&self, r: D2D_RECT_F, update_status: &UpdateStatus) {
+        let s = &self.surface;
+        let cy = (r.top + r.bottom) * 0.5;
+        let text_r = rect_f(r.left + 26.0, r.top, r.right - r.left - 34.0, r.bottom - r.top);
+
+        match update_status {
+            UpdateStatus::Available(info) if update_has_checksum(info) => {
+                let hover = self.input.hover_action == Some(HitAction::SidebarUpdatePill);
+                let press = self.input.pressed_action == Some(HitAction::SidebarUpdatePill);
+                let bg = if press {
+                    (0.045, 0.115, 0.185, 0.92)
+                } else if hover {
+                    (0.075, 0.175, 0.275, 0.90)
+                } else {
+                    (0.055, 0.135, 0.215, 0.84)
+                };
+                let rim_alpha = if hover { 0.85 } else { 0.65 };
+                s.fill_rounded_rect(r, 10.0, bg);
+                s.stroke_rounded_rect(
+                    r,
+                    10.0,
+                    1.0,
+                    (ACCENT_CYAN.0, ACCENT_CYAN.1, ACCENT_CYAN.2, rim_alpha),
+                );
+                s.fill_ellipse(
+                    r.left + 15.0,
+                    cy,
+                    6.0,
+                    6.0,
+                    (ICY_CYAN.0, ICY_CYAN.1, ICY_CYAN.2, 0.24),
+                );
+                s.fill_ellipse(
+                    r.left + 15.0,
+                    cy,
+                    3.2,
+                    3.2,
+                    (ICY_CYAN.0, ICY_CYAN.1, ICY_CYAN.2, 1.0),
+                );
+                let label = format!("Update · v{}", info.version);
+                s.draw_text(&label, &self.fmt_status, text_r, (0.847, 0.965, 1.0, 0.98));
+            }
+            UpdateStatus::Downloading(_) | UpdateStatus::Installing(_) => {
+                s.fill_rounded_rect(r, 10.0, (0.045, 0.095, 0.150, 0.72));
+                s.stroke_rounded_rect(
+                    r,
+                    10.0,
+                    1.0,
+                    (ACCENT_CYAN.0, ACCENT_CYAN.1, ACCENT_CYAN.2, 0.30),
+                );
+                s.fill_ellipse(
+                    r.left + 15.0,
+                    cy,
+                    6.0,
+                    6.0,
+                    (ICY_CYAN.0, ICY_CYAN.1, ICY_CYAN.2, 0.12),
+                );
+                s.fill_ellipse(
+                    r.left + 15.0,
+                    cy,
+                    3.0,
+                    3.0,
+                    (ICY_CYAN.0, ICY_CYAN.1, ICY_CYAN.2, 0.60),
+                );
+                let label = if matches!(update_status, UpdateStatus::Downloading(_)) {
+                    "Downloading..."
+                } else {
+                    "Restarting..."
+                };
+                s.draw_text(label, &self.fmt_status, text_r, (0.760, 0.890, 0.965, 0.80));
+            }
+            UpdateStatus::Idle
+            | UpdateStatus::Checking
+            | UpdateStatus::UpToDate
+            | UpdateStatus::Available(_)
+            | UpdateStatus::Error(_) => {}
+        }
     }
 
     fn render_stage_header(&self, layout: &LayoutSnapshot, library_empty: bool) {
@@ -1924,27 +2087,32 @@ impl LibraryView {
         );
     }
 
-    fn render_general_tab(&self, layout: &LayoutSnapshot, cfg: &AppConfig) {
+    fn render_general_tab(
+        &self,
+        layout: &LayoutSnapshot,
+        cfg: &AppConfig,
+        update_status: &UpdateStatus,
+    ) {
         let s = &self.surface;
 
-        // Brand card
+        // Brand card (y: 64..128)
         let bc = layout.brand_card_rect;
         s.fill_rounded_rect(bc, 12.0, CARD_BG);
         s.stroke_rounded_rect(bc, 12.0, 1.0, CARD_BORDER);
-        s.draw_bitmap(&self.logo_bmp, rect_f(244.0, 77.0, 42.0, 42.0), 1.0);
+        s.draw_bitmap(&self.logo_bmp, rect_f(244.0, 75.0, 42.0, 42.0), 1.0);
         s.draw_text(
             "ChalzWall",
             &self.fmt_brand,
-            rect_f(298.0, 76.0, 240.0, 22.0),
+            rect_f(298.0, 74.0, 240.0, 22.0),
             TEXT_HERO,
         );
         s.draw_text(
             "Pure-Rust DirectComposition Live Wallpaper Engine",
             &self.fmt_body,
-            rect_f(298.0, 100.0, 420.0, 18.0),
+            rect_f(298.0, 98.0, 420.0, 18.0),
             TEXT_MUTED,
         );
-        let ver_badge = rect_f(734.0, 86.0, 80.0, 24.0);
+        let ver_badge = rect_f(734.0, 84.0, 80.0, 24.0);
         s.fill_rounded_rect(ver_badge, 12.0, (1.0, 1.0, 1.0, 0.065));
         s.stroke_rounded_rect(ver_badge, 12.0, 1.0, (1.0, 1.0, 1.0, 0.11));
         s.draw_text(
@@ -1954,44 +2122,176 @@ impl LibraryView {
             TEXT_MUTED,
         );
 
-        // Preferences card
-        self.draw_section_label("PREFERENCES", 152.0);
+        // Updates Bento Card (label y = 142, card y: 160..272)
+        self.draw_section_label("UPDATES", 142.0);
+        let uc = layout.updates_card_rect;
+        s.fill_rounded_rect(uc, 12.0, CARD_BG);
+        s.stroke_rounded_rect(uc, 12.0, 1.0, CARD_BORDER);
+
+        enum UpdateBtnStyle {
+            Frosted(HitAction, &'static str),
+            Platinum(HitAction, &'static str),
+            Dimmed(&'static str),
+        }
+
+        let (dot_col, title, subtitle, btn) = match update_status {
+            UpdateStatus::Idle => (
+                None,
+                "Software Updates".to_string(),
+                "SHA-256 verified GitHub Releases".to_string(),
+                UpdateBtnStyle::Frosted(HitAction::GeneralCheckUpdates, "Check"),
+            ),
+            UpdateStatus::Checking => (
+                None,
+                "Checking for Updates...".to_string(),
+                "Contacting GitHub Releases".to_string(),
+                UpdateBtnStyle::Dimmed("Checking"),
+            ),
+            UpdateStatus::UpToDate => (
+                Some(GREEN_PLAYING),
+                "Up to Date".to_string(),
+                concat!("Running latest v", env!("CARGO_PKG_VERSION")).to_string(),
+                UpdateBtnStyle::Frosted(HitAction::GeneralCheckUpdates, "Check"),
+            ),
+            UpdateStatus::Available(info) if update_has_checksum(info) => (
+                Some(ICY_CYAN),
+                format!("Update Available · v{}", info.version),
+                "SHA-256 verified · auto-restarts on apply".to_string(),
+                UpdateBtnStyle::Platinum(HitAction::GeneralInstallUpdate, "Update"),
+            ),
+            UpdateStatus::Available(info) => (
+                Some(AMBER_AUTO),
+                format!("Update Available · v{}", info.version),
+                "Checksum missing — one-click install disabled".to_string(),
+                UpdateBtnStyle::Dimmed("No SHA-256"),
+            ),
+            UpdateStatus::Downloading(_) => (
+                None,
+                "Downloading Update...".to_string(),
+                "Verifying SHA256SUMS.txt checksum".to_string(),
+                UpdateBtnStyle::Dimmed("Loading"),
+            ),
+            UpdateStatus::Installing(_) => (
+                None,
+                "Applying Update...".to_string(),
+                "Replacing binary & restarting ChalzWall".to_string(),
+                UpdateBtnStyle::Dimmed("Restarting"),
+            ),
+            UpdateStatus::Error(msg) => (
+                Some(CORAL_ERR),
+                "Update Check Failed".to_string(),
+                msg.replace(['\r', '\n'], " "),
+                UpdateBtnStyle::Frosted(HitAction::GeneralCheckUpdates, "Retry"),
+            ),
+        };
+
+        let row1_title_y = 160.0 + (56.0 - 38.0) * 0.5;
+        let title_x = if let Some(dot) = dot_col {
+            let dot_cy = row1_title_y + 10.0;
+            s.fill_ellipse(250.5, dot_cy, 6.0, 6.0, (dot.0, dot.1, dot.2, 0.18));
+            s.fill_ellipse(250.5, dot_cy, 3.2, 3.2, (dot.0, dot.1, dot.2, 1.0));
+            262.0
+        } else {
+            246.0
+        };
+        s.draw_text(
+            &title,
+            &self.fmt_row_title,
+            rect_f(title_x, row1_title_y, 714.0 - title_x, 20.0),
+            TEXT_HERO,
+        );
+        s.draw_text(
+            &subtitle,
+            &self.fmt_sub,
+            rect_f(246.0, row1_title_y + 21.0, 468.0, 17.0),
+            TEXT_MUTED,
+        );
+
+        let btn_r = layout.update_action_rect;
+        match btn {
+            UpdateBtnStyle::Frosted(action, label) => {
+                let hover = self.input.hover_action.as_ref() == Some(&action);
+                let press = self.input.pressed_action.as_ref() == Some(&action);
+                let bg = if press {
+                    (1.0, 1.0, 1.0, 0.18)
+                } else if hover {
+                    (1.0, 1.0, 1.0, 0.12)
+                } else {
+                    (1.0, 1.0, 1.0, 0.07)
+                };
+                s.fill_rounded_rect(btn_r, 8.5, bg);
+                s.stroke_rounded_rect(btn_r, 8.5, 1.0, (1.0, 1.0, 1.0, 0.12));
+                s.draw_text(label, &self.fmt_pill, btn_r, TEXT_HERO);
+            }
+            UpdateBtnStyle::Platinum(action, label) => {
+                let hover = self.input.hover_action.as_ref() == Some(&action);
+                let press = self.input.pressed_action.as_ref() == Some(&action);
+                let bg = if press {
+                    PLATINUM_PRESS
+                } else if hover {
+                    PLATINUM_HOVER
+                } else {
+                    PLATINUM_FILL
+                };
+                s.fill_rounded_rect(btn_r, 8.5, bg);
+                s.draw_text(label, &self.fmt_pill, btn_r, OBSIDIAN_INK);
+            }
+            UpdateBtnStyle::Dimmed(label) => {
+                s.fill_rounded_rect(btn_r, 8.5, (1.0, 1.0, 1.0, 0.035));
+                s.stroke_rounded_rect(btn_r, 8.5, 1.0, (1.0, 1.0, 1.0, 0.075));
+                s.draw_text(label, &self.fmt_pill, btn_r, TEXT_SUBTLE);
+            }
+        }
+
+        s.draw_line(246.0, 216.0, 814.0, 216.0, 1.0, (1.0, 1.0, 1.0, 0.065));
+        self.draw_setting_toggle_row(
+            216.0,
+            56.0,
+            "Check for Updates Automatically",
+            "Quietly check GitHub Releases on launch",
+            layout.toggle_auto_update_rect,
+            cfg.auto_check_updates,
+            HitAction::GeneralAutoUpdateToggle,
+        );
+
+        // Preferences Bento Card (label y = 288, card y: 306..468)
+        self.draw_section_label("PREFERENCES", 288.0);
         let pc = layout.prefs_card_rect;
         s.fill_rounded_rect(pc, 12.0, CARD_BG);
         s.stroke_rounded_rect(pc, 12.0, 1.0, CARD_BORDER);
 
         self.draw_setting_toggle_row(
-            172.0,
-            62.0,
+            306.0,
+            54.0,
             "Launch at Windows Startup",
             "Start silently in the system tray when signing in.",
             layout.toggle_startup_rect,
             self.input.startup_enabled,
             HitAction::ToggleStartup,
         );
-        s.draw_line(246.0, 234.0, 814.0, 234.0, 1.0, (1.0, 1.0, 1.0, 0.065));
+        s.draw_line(246.0, 360.0, 814.0, 360.0, 1.0, (1.0, 1.0, 1.0, 0.065));
         self.draw_setting_toggle_row(
-            234.0,
-            62.0,
+            360.0,
+            54.0,
             "Mute Audio by Default",
             "Keep live wallpaper audio muted unless unmuted.",
             layout.toggle_mute_rect,
             cfg.muted,
             HitAction::GeneralMuteToggle,
         );
-        s.draw_line(246.0, 296.0, 814.0, 296.0, 1.0, (1.0, 1.0, 1.0, 0.065));
+        s.draw_line(246.0, 414.0, 814.0, 414.0, 1.0, (1.0, 1.0, 1.0, 0.065));
 
-        // Row 3: Open Config Folder
+        // Row 3: Open Config Folder (y: 414..468)
         s.draw_text(
             "Open Config Folder",
             &self.fmt_row_title,
-            rect_f(246.0, 307.0, 460.0, 20.0),
+            rect_f(246.0, 422.0, 460.0, 20.0),
             TEXT_HERO,
         );
         s.draw_text(
             "View saved config.json and library manifest.",
             &self.fmt_sub,
-            rect_f(246.0, 328.0, 460.0, 18.0),
+            rect_f(246.0, 443.0, 460.0, 17.0),
             TEXT_MUTED,
         );
         let open_r = layout.open_config_rect;
@@ -2008,15 +2308,15 @@ impl LibraryView {
         s.stroke_rounded_rect(open_r, 8.0, 1.0, (1.0, 1.0, 1.0, 0.12));
         s.draw_text("Open", &self.fmt_pill, open_r, TEXT_HERO);
 
-        // Footer
+        // Footer (y: 492..526)
         s.draw_text(
             concat!(
                 "ChalzWall v",
                 env!("CARGO_PKG_VERSION"),
-                " · Pure Rust + DirectComposition · GPL-3.0"
+                " · Pure Rust + DirectComposition · GPL-3.0-only"
             ),
             &self.fmt_sub,
-            rect_f(STAGE_X, 382.0, 456.0, 34.0),
+            rect_f(STAGE_X, 492.0, 456.0, 34.0),
             TEXT_SUBTLE,
         );
 
@@ -2342,6 +2642,13 @@ mod tests {
         ]);
     }
 
+    fn rect_contains(outer: D2D_RECT_F, inner: D2D_RECT_F) -> bool {
+        inner.left >= outer.left
+            && inner.top >= outer.top
+            && inner.right <= outer.right
+            && inner.bottom <= outer.bottom
+    }
+
     #[test]
     fn general_tab_bounds_and_non_overlap() {
         let layout = compute_layout(Tab::General, false);
@@ -2351,18 +2658,34 @@ mod tests {
             layout.nav_rects[1].1,
             layout.nav_rects[2].1,
             layout.nav_rects[3].1,
+            layout.sidebar_update_pill_rect,
             layout.dock_card_rect,
             layout.close_rect,
             layout.brand_card_rect,
+            layout.updates_card_rect,
             layout.prefs_card_rect,
             layout.quit_btn_rect,
         ]);
         assert_non_overlapping(&[
+            layout.sidebar_update_pill_rect,
+            layout.update_action_rect,
+            layout.toggle_auto_update_rect,
             layout.toggle_startup_rect,
             layout.toggle_mute_rect,
             layout.open_config_rect,
             layout.quit_btn_rect,
         ]);
+        assert!(rect_contains(layout.updates_card_rect, layout.update_action_rect));
+        assert!(rect_contains(layout.updates_card_rect, layout.toggle_auto_update_rect));
+        assert!(layout.update_action_rect.bottom <= 216.0);
+        assert!(layout.toggle_auto_update_rect.top >= 216.0);
+        assert!(rect_contains(layout.prefs_card_rect, layout.toggle_startup_rect));
+        assert!(rect_contains(layout.prefs_card_rect, layout.toggle_mute_rect));
+        assert!(rect_contains(layout.prefs_card_rect, layout.open_config_rect));
+        assert!(layout.toggle_startup_rect.bottom <= 360.0);
+        assert!(layout.toggle_mute_rect.top >= 360.0);
+        assert!(layout.toggle_mute_rect.bottom <= 414.0);
+        assert!(layout.open_config_rect.top >= 414.0);
     }
 
     #[test]
@@ -2391,8 +2714,24 @@ mod tests {
         ];
         let (card_a, rm_a) = card_rects_at(0, 0.0);
         let (card_b, _) = card_rects_at(1, 0.0);
-        let hit_a = hit_test(card_a.left + 20.0, card_a.top + 20.0, &layout, &items, 0.0, None);
-        let hit_b = hit_test(card_b.left + 20.0, card_b.top + 20.0, &layout, &items, 0.0, None);
+        let hit_a = hit_test(
+            card_a.left + 20.0,
+            card_a.top + 20.0,
+            &layout,
+            &items,
+            0.0,
+            None,
+            &UpdateStatus::Idle,
+        );
+        let hit_b = hit_test(
+            card_b.left + 20.0,
+            card_b.top + 20.0,
+            &layout,
+            &items,
+            0.0,
+            None,
+            &UpdateStatus::Idle,
+        );
         assert_eq!(hit_a, Some(HitAction::SelectWallpaper("a".into())));
         assert_eq!(hit_b, Some(HitAction::SelectWallpaper("b".into())));
         assert_ne!(hit_a, hit_b);
@@ -2401,25 +2740,42 @@ mod tests {
         let rm_cx = (rm_a.left + rm_a.right) * 0.5;
         let rm_cy = (rm_a.top + rm_a.bottom) * 0.5;
         assert_eq!(
-            hit_test(rm_cx, rm_cy, &layout, &items, 0.0, None),
+            hit_test(rm_cx, rm_cy, &layout, &items, 0.0, None, &UpdateStatus::Idle),
             Some(HitAction::SelectWallpaper("a".into()))
         );
         assert_eq!(
-            hit_test(rm_cx, rm_cy, &layout, &items, 0.0, Some(0)),
+            hit_test(
+                rm_cx,
+                rm_cy,
+                &layout,
+                &items,
+                0.0,
+                Some(0),
+                &UpdateStatus::Idle
+            ),
             Some(HitAction::RemoveWallpaper("a".into()))
         );
 
         // Distinct controls that share the same UiEvent must produce distinct HitAction IDs
         let add_hdr = layout.header_add_btn_rect.unwrap();
         assert_ne!(
-            hit_test(add_hdr.left + 5.0, add_hdr.top + 5.0, &layout, &[], 0.0, None),
+            hit_test(
+                add_hdr.left + 5.0,
+                add_hdr.top + 5.0,
+                &layout,
+                &[],
+                0.0,
+                None,
+                &UpdateStatus::Idle,
+            ),
             hit_test(
                 layout.empty_cta_rect.left + 5.0,
                 layout.empty_cta_rect.top + 5.0,
                 &layout,
                 &[],
                 0.0,
-                None
+                None,
+                &UpdateStatus::Idle,
             )
         );
         let disp = compute_layout(Tab::Display, true);
@@ -2432,6 +2788,7 @@ mod tests {
                 &[],
                 0.0,
                 None,
+                &UpdateStatus::Idle,
             ),
             hit_test(
                 disp.volume_capsule_rect.left + 5.0,
@@ -2440,6 +2797,7 @@ mod tests {
                 &[],
                 0.0,
                 None,
+                &UpdateStatus::Idle,
             ),
             hit_test(
                 disp.display_mute_rect.left + 5.0,
@@ -2448,6 +2806,7 @@ mod tests {
                 &[],
                 0.0,
                 None,
+                &UpdateStatus::Idle,
             ),
             hit_test(
                 gen_tab.toggle_mute_rect.left + 5.0,
@@ -2456,6 +2815,7 @@ mod tests {
                 &[],
                 0.0,
                 None,
+                &UpdateStatus::Idle,
             ),
         ];
         for i in 0..mute_hits.len() {
@@ -2471,9 +2831,136 @@ mod tests {
         let layout = compute_layout(Tab::Library, false);
         let play = layout.play_btn_rect;
         assert_eq!(
-            hit_test(play.left + 10.0, play.top + 10.0, &layout, &[], 0.0, None),
+            hit_test(
+                play.left + 10.0,
+                play.top + 10.0,
+                &layout,
+                &[],
+                0.0,
+                None,
+                &UpdateStatus::Idle,
+            ),
             None
         );
+    }
+
+    #[test]
+    fn update_controls_emit_expected_events_and_respect_status() {
+        use crate::sys::updater::UpdateInfo;
+
+        let layout = compute_layout(Tab::General, false);
+        let center = |r: D2D_RECT_F| ((r.left + r.right) * 0.5, (r.top + r.bottom) * 0.5);
+        let (ax, ay) = center(layout.update_action_rect);
+        let (sx, sy) = center(layout.sidebar_update_pill_rect);
+        let (tx, ty) = center(layout.toggle_auto_update_rect);
+
+        let available = UpdateStatus::Available(UpdateInfo {
+            version: "0.2.0".into(),
+            tag: "v0.2.0".into(),
+            url: "https://github.com/chals1029/ChalzWall/releases/tag/v0.2.0".into(),
+            download_url: Some(
+                "https://github.com/chals1029/ChalzWall/releases/download/v0.2.0/ChalzWall.exe"
+                    .into(),
+            ),
+            checksum_url: Some(
+                "https://github.com/chals1029/ChalzWall/releases/download/v0.2.0/SHA256SUMS.txt"
+                    .into(),
+            ),
+        });
+        let available_unverified = UpdateStatus::Available(UpdateInfo {
+            version: "0.2.0".into(),
+            tag: "v0.2.0".into(),
+            url: "https://github.com/chals1029/ChalzWall/releases/tag/v0.2.0".into(),
+            download_url: Some(
+                "https://github.com/chals1029/ChalzWall/releases/download/v0.2.0/ChalzWall.exe"
+                    .into(),
+            ),
+            checksum_url: None,
+        });
+
+        let mut cfg = AppConfig::default();
+        let mut input = InteractionState::new(false);
+        input.switch_tab(Tab::General);
+
+        // Idle -> GeneralCheckUpdates -> UiEvent::CheckForUpdates
+        input.update_status = UpdateStatus::Idle;
+        assert_eq!(
+            hit_test(ax, ay, &layout, &[], 0.0, None, &input.update_status),
+            Some(HitAction::GeneralCheckUpdates)
+        );
+        input.on_mouse_down(ax, ay, &mut cfg, &[]);
+        assert_eq!(
+            input.on_mouse_up(ax, ay, &mut cfg, &[]),
+            Some(UiEvent::CheckForUpdates)
+        );
+
+        // UpToDate -> SidebarUpdatePill must NOT fire; General Check still fires
+        input.update_status = UpdateStatus::UpToDate;
+        assert_eq!(
+            hit_test(sx, sy, &layout, &[], 0.0, None, &input.update_status),
+            None
+        );
+        input.on_mouse_down(sx, sy, &mut cfg, &[]);
+        assert_eq!(input.on_mouse_up(sx, sy, &mut cfg, &[]), None);
+
+        // Available without expected_sha256 -> neither General button nor SidebarUpdatePill fires
+        input.update_status = available_unverified;
+        assert_eq!(
+            hit_test(ax, ay, &layout, &[], 0.0, None, &input.update_status),
+            None
+        );
+        assert_eq!(
+            hit_test(sx, sy, &layout, &[], 0.0, None, &input.update_status),
+            None
+        );
+        input.on_mouse_down(ax, ay, &mut cfg, &[]);
+        assert_eq!(input.on_mouse_up(ax, ay, &mut cfg, &[]), None);
+        input.on_mouse_down(sx, sy, &mut cfg, &[]);
+        assert_eq!(input.on_mouse_up(sx, sy, &mut cfg, &[]), None);
+
+        // Available with expected_sha256 -> GeneralInstallUpdate & SidebarUpdatePill both emit InstallUpdate
+        input.update_status = available;
+        let gen_hit = hit_test(ax, ay, &layout, &[], 0.0, None, &input.update_status);
+        let side_hit = hit_test(sx, sy, &layout, &[], 0.0, None, &input.update_status);
+        assert_eq!(gen_hit, Some(HitAction::GeneralInstallUpdate));
+        assert_eq!(side_hit, Some(HitAction::SidebarUpdatePill));
+        assert_ne!(gen_hit, side_hit);
+
+        input.on_mouse_down(ax, ay, &mut cfg, &[]);
+        assert_eq!(
+            input.on_mouse_up(ax, ay, &mut cfg, &[]),
+            Some(UiEvent::InstallUpdate)
+        );
+
+        input.on_mouse_down(sx, sy, &mut cfg, &[]);
+        assert_eq!(
+            input.on_mouse_up(sx, sy, &mut cfg, &[]),
+            Some(UiEvent::InstallUpdate)
+        );
+
+        // Downloading -> neither button fires
+        input.update_status = UpdateStatus::Downloading("0.2.0".into());
+        assert_eq!(
+            hit_test(ax, ay, &layout, &[], 0.0, None, &input.update_status),
+            None
+        );
+        assert_eq!(
+            hit_test(sx, sy, &layout, &[], 0.0, None, &input.update_status),
+            None
+        );
+
+        // GeneralAutoUpdateToggle flips cfg.auto_check_updates
+        let initial = cfg.auto_check_updates;
+        assert_eq!(
+            hit_test(tx, ty, &layout, &[], 0.0, None, &input.update_status),
+            Some(HitAction::GeneralAutoUpdateToggle)
+        );
+        input.on_mouse_down(tx, ty, &mut cfg, &[]);
+        assert_eq!(
+            input.on_mouse_up(tx, ty, &mut cfg, &[]),
+            Some(UiEvent::ToggleAutoCheckUpdates(!initial))
+        );
+        assert_eq!(cfg.auto_check_updates, !initial);
     }
 
     #[test]
