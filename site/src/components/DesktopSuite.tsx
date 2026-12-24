@@ -83,19 +83,13 @@ export function DesktopSuite() {
                 <div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-3">
-                      {app.isCurrent ? (
-                        <img
-                          src="/brand/chalzwall-logo.png"
-                          alt="ChalzWall"
-                          width={38}
-                          height={38}
-                          className="h-[38px] w-[38px] rounded-[10px] object-cover shadow-[var(--shadow-logo-nav)]"
-                        />
-                      ) : (
-                        <div className="flex h-[38px] w-[38px] items-center justify-center rounded-[10px] border border-[var(--rim-control)] bg-[var(--bg-surface-subtle)] text-[var(--ink-platinum)]">
-                          <Layers className="h-4 w-4" aria-hidden="true" />
-                        </div>
-                      )}
+                      <img
+                        src={app.isCurrent ? '/brand/chalzwall-logo.png' : '/brand/chalzdock-logo.png'}
+                        alt={app.isCurrent ? 'ChalzWall logo' : 'ChalzDock logo'}
+                        width={38}
+                        height={38}
+                        className="h-[38px] w-[38px] rounded-[10px] object-cover shadow-[var(--shadow-logo-nav)]"
+                      />
                       <div>
                         <h3 className="text-lg font-bold tracking-[-0.02em] text-[var(--ink-primary)]">
                           {app.name}

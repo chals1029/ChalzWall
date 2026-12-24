@@ -50,13 +50,6 @@ export function FooterCta() {
               <span>Release Notes</span>
             </a>
           </div>
-
-          <div className="mt-6 max-w-full rounded-xl border border-[var(--rim-hairline)] bg-[var(--bg-surface)] px-3.5 py-2 text-center shadow-[var(--shadow-glass-btn)]">
-            <p className="font-mono-tabular break-all text-[11px] leading-relaxed text-[var(--ink-muted)]">
-              <span className="font-semibold text-[var(--ink-secondary)]">SHA-256:</span>{' '}
-              {WINDOWS_RELEASE.sha256}
-            </p>
-          </div>
         </div>
 
         {/* Clean Editorial Footer Bar */}
