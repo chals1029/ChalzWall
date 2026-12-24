@@ -11,7 +11,10 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_TEXT_ALIGNMENT_TRAILING,
 };
 
-use crate::config::{AppConfig, FitMode, MonitorTarget, WallpaperItem};
+use crate::config::{
+    clamp_dimmer, clamp_playback_speed, AppConfig, FitMode, HotkeyState, MonitorTarget,
+    WallpaperItem, DIMMER_MAX, PLAYBACK_SPEED_MAX, PLAYBACK_SPEED_MIN, PLAYLIST_INTERVALS,
+};
 use crate::desktop::{target_rect_for, MonitorInfo};
 use crate::gfx::dcomp::{point_in_rect, rect_f, CompositionSurface, GfxContext};
 use crate::media::{PauseReason, PlaybackState};
@@ -72,6 +75,52 @@ pub fn fitted_ui_scale(dpi_scale: f32, work_w: i32, work_h: i32) -> (f32, i32, i
     (scale, pw, ph)
 }
 
+pub const SPEED_PRESETS: [f32; 4] = [0.5, 1.0, 1.5, 2.0];
+
+/// Strict HTTPS allowlist for the Curated Free 4K Wallpapers Starter Hub.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StarterSource {
+    MotionBgs,
+    Pexels,
+    Pixabay,
+}
+
+impl StarterSource {
+    pub const ALL: [Self; 3] = [Self::MotionBgs, Self::Pexels, Self::Pixabay];
+
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::MotionBgs => "MotionBgs",
+            Self::Pexels => "Pexels Videos",
+            Self::Pixabay => "Pixabay Videos",
+        }
+    }
+
+    pub const fn subtitle(self) -> &'static str {
+        match self {
+            Self::MotionBgs => "Curated free 4K loops",
+            Self::Pexels => "Free 4K stock videos",
+            Self::Pixabay => "Free looping backgrounds",
+        }
+    }
+
+    pub const fn domain(self) -> &'static str {
+        match self {
+            Self::MotionBgs => "motionbgs.com",
+            Self::Pexels => "pexels.com",
+            Self::Pixabay => "pixabay.com",
+        }
+    }
+
+    pub const fn url(self) -> &'static str {
+        match self {
+            Self::MotionBgs => "https://motionbgs.com",
+            Self::Pexels => "https://www.pexels.com/search/videos/4k%20wallpaper/",
+            Self::Pixabay => "https://pixabay.com/videos/search/4k%20wallpaper/",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Library,
@@ -85,8 +134,12 @@ pub enum HitAction {
     CloseWindow,
     SwitchTab(Tab),
     HeaderAddVideo,
+    HeaderStarterHub,
     EmptyHeroAddVideo,
+    EmptyStarterSource(StarterSource),
+    PopoverStarterSource(StarterSource),
     TogglePause,
+    SidebarNextBtn,
     SidebarMuteBtn,
     DisplayQuickMuteBtn,
     GeneralMuteToggle,
@@ -94,6 +147,13 @@ pub enum HitAction {
     RemoveWallpaper(String),
     VolumeSpeakerMute,
     VolumeSlider,
+    SpeedSlider,
+    SpeedPreset(usize),
+    DimmerSlider,
+    DimmerReset,
+    SetPlaylistInterval(u32),
+    TogglePlaylistShuffle,
+    DisplayNextWallpaper,
     SetFit(FitMode),
     SetMonitor(MonitorTarget),
     CycleDisplay,
@@ -101,6 +161,7 @@ pub enum HitAction {
     ToggleAutoPauseFullscreen,
     ToggleAutoPauseBattery,
     ToggleStartup,
+    ToggleGlobalHotkeys,
     GeneralCheckUpdates,
     GeneralInstallUpdate,
     GeneralAutoUpdateToggle,
@@ -114,11 +175,19 @@ pub enum UiEvent {
     CloseRequested,
     AddVideoRequested,
     ConfigChanged,
+    NextWallpaperRequested,
+    PlaylistSettingsChanged,
     TogglePauseRequested,
     ToggleMuteRequested,
     VolumeChanged(f32),
     VolumeCommitted,
+    PlaybackSpeedChanged(f32),
+    PlaybackSpeedCommitted,
+    DimmerChanged(f32),
+    DimmerCommitted,
     StartupToggled(bool),
+    GlobalHotkeysToggled(bool),
+    OpenStarterSource(StarterSource),
     CheckForUpdates,
     InstallUpdate,
     ToggleAutoCheckUpdates(bool),
@@ -133,16 +202,30 @@ pub struct LayoutSnapshot {
     pub sidebar_update_pill_rect: D2D_RECT_F,
     pub dock_card_rect: D2D_RECT_F,
     pub play_btn_rect: D2D_RECT_F,
+    pub next_btn_rect: D2D_RECT_F,
     pub mute_btn_rect: D2D_RECT_F,
     pub close_rect: D2D_RECT_F,
     pub header_add_btn_rect: Option<D2D_RECT_F>,
+    pub header_starter_btn_rect: Option<D2D_RECT_F>,
     // Library
     pub gallery_clip_rect: D2D_RECT_F,
     pub empty_cta_rect: D2D_RECT_F,
+    pub empty_starter_card_rect: D2D_RECT_F,
+    pub empty_starter_rects: [(StarterSource, D2D_RECT_F); 3],
+    pub starter_popover_rect: D2D_RECT_F,
+    pub starter_popover_item_rects: [(StarterSource, D2D_RECT_F); 3],
     // Display
     pub audio_card_rect: D2D_RECT_F,
     pub volume_capsule_rect: D2D_RECT_F,
     pub display_mute_rect: D2D_RECT_F,
+    pub speed_capsule_rect: D2D_RECT_F,
+    pub speed_preset_rects: [(f32, D2D_RECT_F); 4],
+    pub dimmer_capsule_rect: D2D_RECT_F,
+    pub dimmer_reset_rect: D2D_RECT_F,
+    pub playlist_card_rect: D2D_RECT_F,
+    pub playlist_interval_rects: [(u32, D2D_RECT_F); 4],
+    pub playlist_shuffle_rect: D2D_RECT_F,
+    pub playlist_next_rect: D2D_RECT_F,
     pub fit_rects: [(FitMode, D2D_RECT_F); 3],
     pub target_card_rect: D2D_RECT_F,
     pub mon_all_rect: D2D_RECT_F,
@@ -162,6 +245,7 @@ pub struct LayoutSnapshot {
     pub prefs_card_rect: D2D_RECT_F,
     pub toggle_startup_rect: D2D_RECT_F,
     pub toggle_mute_rect: D2D_RECT_F,
+    pub toggle_hotkeys_rect: D2D_RECT_F,
     pub open_config_rect: D2D_RECT_F,
     pub quit_btn_rect: D2D_RECT_F,
 }
@@ -175,42 +259,75 @@ pub fn compute_layout(tab: Tab, multi_monitor: bool) -> LayoutSnapshot {
     ];
     let sidebar_update_pill_rect = rect_f(12.0, 424.0, 176.0, 32.0);
     let dock_card_rect = rect_f(12.0, 464.0, 176.0, 84.0);
-    let play_btn_rect = rect_f(20.0, 508.0, 76.0, 30.0);
-    let mute_btn_rect = rect_f(104.0, 508.0, 76.0, 30.0);
+    let play_btn_rect = rect_f(20.0, 508.0, 50.0, 30.0);
+    let next_btn_rect = rect_f(75.0, 508.0, 50.0, 30.0);
+    let mute_btn_rect = rect_f(130.0, 508.0, 50.0, 30.0);
 
     let close_rect = rect_f(804.0, 10.0, 28.0, 28.0);
-    let header_add_btn_rect = (tab == Tab::Library).then(|| rect_f(684.0, 10.0, 104.0, 28.0));
+    let header_add_btn_rect = (tab == Tab::Library).then(|| rect_f(688.0, 10.0, 104.0, 28.0));
+    let header_starter_btn_rect = (tab == Tab::Library).then(|| rect_f(580.0, 10.0, 98.0, 28.0));
 
     // Library tab
     let gallery_clip_rect = rect_f(226.0, 62.0, 608.0, 482.0);
-    let empty_cta_rect = rect_f(460.0, 316.0, 140.0, 36.0);
-
-    // Display tab
-    let audio_card_rect = rect_f(STAGE_X, 84.0, STAGE_W, 68.0);
-    let volume_capsule_rect = rect_f(422.0, 103.0, 316.0, 30.0);
-    let display_mute_rect = rect_f(748.0, 103.0, 68.0, 30.0);
-
-    let fit_rects = [
-        (FitMode::Fill, rect_f(228.0, 192.0, 192.0, 144.0)),
-        (FitMode::Fit, rect_f(434.0, 192.0, 192.0, 144.0)),
-        (FitMode::Stretch, rect_f(640.0, 192.0, 192.0, 144.0)),
+    let empty_cta_rect = rect_f(460.0, 222.0, 140.0, 36.0);
+    let empty_starter_card_rect = rect_f(STAGE_X, 324.0, STAGE_W, 170.0);
+    let empty_starter_rects = [
+        (StarterSource::ALL[0], rect_f(248.0, 374.0, 180.0, 102.0)),
+        (StarterSource::ALL[1], rect_f(440.0, 374.0, 180.0, 102.0)),
+        (StarterSource::ALL[2], rect_f(632.0, 374.0, 180.0, 102.0)),
+    ];
+    let starter_popover_rect = rect_f(542.0, 44.0, 250.0, 172.0);
+    let starter_popover_item_rects = [
+        (StarterSource::ALL[0], rect_f(550.0, 74.0, 234.0, 42.0)),
+        (StarterSource::ALL[1], rect_f(550.0, 120.0, 234.0, 42.0)),
+        (StarterSource::ALL[2], rect_f(550.0, 166.0, 234.0, 42.0)),
     ];
 
-    let target_card_rect = rect_f(STAGE_X, 376.0, STAGE_W, 96.0);
+    // Display tab
+    let audio_card_rect = rect_f(STAGE_X, 72.0, STAGE_W, 156.0);
+    let volume_capsule_rect = rect_f(422.0, 83.0, 316.0, 30.0);
+    let display_mute_rect = rect_f(748.0, 83.0, 68.0, 30.0);
+    let speed_capsule_rect = rect_f(422.0, 135.0, 184.0, 30.0);
+    let speed_preset_rects = [
+        (SPEED_PRESETS[0], rect_f(614.0, 135.0, 47.0, 30.0)),
+        (SPEED_PRESETS[1], rect_f(665.0, 135.0, 47.0, 30.0)),
+        (SPEED_PRESETS[2], rect_f(716.0, 135.0, 47.0, 30.0)),
+        (SPEED_PRESETS[3], rect_f(767.0, 135.0, 49.0, 30.0)),
+    ];
+    let dimmer_capsule_rect = rect_f(422.0, 187.0, 316.0, 30.0);
+    let dimmer_reset_rect = rect_f(748.0, 187.0, 68.0, 30.0);
+
+    let playlist_card_rect = rect_f(STAGE_X, 254.0, STAGE_W, 56.0);
+    let playlist_interval_rects = [
+        (PLAYLIST_INTERVALS[0], rect_f(444.0, 269.0, 46.0, 26.0)),
+        (PLAYLIST_INTERVALS[1], rect_f(490.0, 269.0, 46.0, 26.0)),
+        (PLAYLIST_INTERVALS[2], rect_f(536.0, 269.0, 46.0, 26.0)),
+        (PLAYLIST_INTERVALS[3], rect_f(582.0, 269.0, 46.0, 26.0)),
+    ];
+    let playlist_shuffle_rect = rect_f(640.0, 266.0, 82.0, 32.0);
+    let playlist_next_rect = rect_f(730.0, 266.0, 86.0, 32.0);
+
+    let fit_rects = [
+        (FitMode::Fill, rect_f(228.0, 336.0, 192.0, 100.0)),
+        (FitMode::Fit, rect_f(434.0, 336.0, 192.0, 100.0)),
+        (FitMode::Stretch, rect_f(640.0, 336.0, 192.0, 100.0)),
+    ];
+
+    let target_card_rect = rect_f(STAGE_X, 462.0, STAGE_W, 82.0);
     let (mon_all_rect, mon_primary_rect, mon_cycle_rect) = if multi_monitor {
         let item_w = 98.0;
-        let x0 = 814.0 - 3.0 - item_w * 3.0;
+        let x0 = 816.0 - 3.0 - item_w * 3.0;
         (
-            rect_f(x0, 390.0, item_w, 26.0),
-            rect_f(x0 + item_w, 390.0, item_w, 26.0),
-            Some(rect_f(x0 + item_w * 2.0, 390.0, item_w, 26.0)),
+            rect_f(x0, 475.0, item_w, 26.0),
+            rect_f(x0 + item_w, 475.0, item_w, 26.0),
+            Some(rect_f(x0 + item_w * 2.0, 475.0, item_w, 26.0)),
         )
     } else {
         let item_w = 112.0;
-        let x0 = 814.0 - 3.0 - item_w * 2.0;
+        let x0 = 816.0 - 3.0 - item_w * 2.0;
         (
-            rect_f(x0, 390.0, item_w, 26.0),
-            rect_f(x0 + item_w, 390.0, item_w, 26.0),
+            rect_f(x0, 475.0, item_w, 26.0),
+            rect_f(x0 + item_w, 475.0, item_w, 26.0),
             None,
         )
     };
@@ -227,15 +344,16 @@ pub fn compute_layout(tab: Tab, multi_monitor: bool) -> LayoutSnapshot {
     let toggle_battery_rect = rect_f(776.0, 349.5, 38.0, 21.0);
 
     // General tab
-    let brand_card_rect = rect_f(STAGE_X, 64.0, STAGE_W, 64.0);
-    let updates_card_rect = rect_f(STAGE_X, 160.0, STAGE_W, 112.0);
-    let update_action_rect = rect_f(726.0, 174.0, 88.0, 28.0);
-    let toggle_auto_update_rect = rect_f(776.0, 233.5, 38.0, 21.0);
-    let prefs_card_rect = rect_f(STAGE_X, 306.0, STAGE_W, 162.0);
-    let toggle_startup_rect = rect_f(776.0, 322.5, 38.0, 21.0);
-    let toggle_mute_rect = rect_f(776.0, 376.5, 38.0, 21.0);
-    let open_config_rect = rect_f(740.0, 427.0, 74.0, 28.0);
-    let quit_btn_rect = rect_f(698.0, 492.0, 134.0, 34.0);
+    let brand_card_rect = rect_f(STAGE_X, 58.0, STAGE_W, 56.0);
+    let updates_card_rect = rect_f(STAGE_X, 140.0, STAGE_W, 104.0);
+    let update_action_rect = rect_f(726.0, 152.0, 88.0, 28.0);
+    let toggle_auto_update_rect = rect_f(776.0, 207.5, 38.0, 21.0);
+    let prefs_card_rect = rect_f(STAGE_X, 270.0, STAGE_W, 208.0);
+    let toggle_startup_rect = rect_f(776.0, 285.5, 38.0, 21.0);
+    let toggle_mute_rect = rect_f(776.0, 337.5, 38.0, 21.0);
+    let toggle_hotkeys_rect = rect_f(776.0, 389.5, 38.0, 21.0);
+    let open_config_rect = rect_f(740.0, 438.0, 74.0, 28.0);
+    let quit_btn_rect = rect_f(698.0, 498.0, 134.0, 34.0);
 
     LayoutSnapshot {
         tab,
@@ -243,14 +361,28 @@ pub fn compute_layout(tab: Tab, multi_monitor: bool) -> LayoutSnapshot {
         sidebar_update_pill_rect,
         dock_card_rect,
         play_btn_rect,
+        next_btn_rect,
         mute_btn_rect,
         close_rect,
         header_add_btn_rect,
+        header_starter_btn_rect,
         gallery_clip_rect,
         empty_cta_rect,
+        empty_starter_card_rect,
+        empty_starter_rects,
+        starter_popover_rect,
+        starter_popover_item_rects,
         audio_card_rect,
         volume_capsule_rect,
         display_mute_rect,
+        speed_capsule_rect,
+        speed_preset_rects,
+        dimmer_capsule_rect,
+        dimmer_reset_rect,
+        playlist_card_rect,
+        playlist_interval_rects,
+        playlist_shuffle_rect,
+        playlist_next_rect,
         fit_rects,
         target_card_rect,
         mon_all_rect,
@@ -268,6 +400,7 @@ pub fn compute_layout(tab: Tab, multi_monitor: bool) -> LayoutSnapshot {
         prefs_card_rect,
         toggle_startup_rect,
         toggle_mute_rect,
+        toggle_hotkeys_rect,
         open_config_rect,
         quit_btn_rect,
     }
@@ -300,10 +433,52 @@ pub fn volume_from_x(px: f32, capsule: D2D_RECT_F) -> f32 {
     ((px - track_left) / span).clamp(0.0, 1.0)
 }
 
+pub fn speed_from_x(px: f32, capsule: D2D_RECT_F) -> f32 {
+    let track_left = capsule.left + 12.0;
+    let track_right = capsule.right - 12.0;
+    let span = (track_right - track_left).max(1.0);
+    let t = ((px - track_left) / span).clamp(0.0, 1.0);
+    let raw = PLAYBACK_SPEED_MIN + t * (PLAYBACK_SPEED_MAX - PLAYBACK_SPEED_MIN);
+    clamp_playback_speed((raw * 20.0).round() / 20.0)
+}
+
+pub fn dimmer_from_x(px: f32, capsule: D2D_RECT_F) -> f32 {
+    let track_left = capsule.left + 12.0;
+    let track_right = capsule.right - 12.0;
+    let span = (track_right - track_left).max(1.0);
+    let t = ((px - track_left) / span).clamp(0.0, 1.0);
+    let raw = t * DIMMER_MAX;
+    clamp_dimmer((raw * 100.0).round() / 100.0)
+}
+
+/// Splits a slider capsule rect along `fill_right` into `(filled_clip, unfilled_clip)` so
+/// overlaid value labels render dark ink over the bright fill bar and light ink over the dark
+/// track with full contrast at every slider position.
+pub fn split_capsule_clip_rects(
+    capsule: D2D_RECT_F,
+    fill_right: f32,
+) -> (Option<D2D_RECT_F>, Option<D2D_RECT_F>) {
+    let split = fill_right.clamp(capsule.left, capsule.right);
+    let filled = (split > capsule.left + 0.5).then_some(D2D_RECT_F {
+        left: capsule.left,
+        top: capsule.top,
+        right: split,
+        bottom: capsule.bottom,
+    });
+    let unfilled = (split < capsule.right - 0.5).then_some(D2D_RECT_F {
+        left: split,
+        top: capsule.top,
+        right: capsule.right,
+        bottom: capsule.bottom,
+    });
+    (filled, unfilled)
+}
+
 fn update_has_checksum(info: &UpdateInfo) -> bool {
     info.checksum_url.is_some()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn hit_test(
     px: f32,
     py: f32,
@@ -312,13 +487,37 @@ pub fn hit_test(
     scroll_y: f32,
     rendered_hover_card: Option<usize>,
     update_status: &UpdateStatus,
+    starter_menu_open: bool,
 ) -> Option<HitAction> {
+    if starter_menu_open && layout.tab == Tab::Library {
+        if let Some(starter_r) = layout.header_starter_btn_rect {
+            if point_in_rect(px, py, starter_r) {
+                return Some(HitAction::HeaderStarterHub);
+            }
+        }
+        for (source, r) in &layout.starter_popover_item_rects {
+            if point_in_rect(px, py, *r) {
+                return Some(HitAction::PopoverStarterSource(*source));
+            }
+        }
+        if point_in_rect(px, py, layout.starter_popover_rect) {
+            return None;
+        }
+        // Outside click closes the popover in InteractionState without firing underlying cards.
+        return None;
+    }
+
     if point_in_rect(px, py, layout.close_rect) {
         return Some(HitAction::CloseWindow);
     }
     if let Some(add_r) = layout.header_add_btn_rect {
         if point_in_rect(px, py, add_r) {
             return Some(HitAction::HeaderAddVideo);
+        }
+    }
+    if let Some(starter_r) = layout.header_starter_btn_rect {
+        if point_in_rect(px, py, starter_r) {
+            return Some(HitAction::HeaderStarterHub);
         }
     }
     for (tab, r) in &layout.nav_rects {
@@ -336,6 +535,9 @@ pub fn hit_test(
     if !items.is_empty() && point_in_rect(px, py, layout.play_btn_rect) {
         return Some(HitAction::TogglePause);
     }
+    if items.len() >= 2 && point_in_rect(px, py, layout.next_btn_rect) {
+        return Some(HitAction::SidebarNextBtn);
+    }
     if point_in_rect(px, py, layout.mute_btn_rect) {
         return Some(HitAction::SidebarMuteBtn);
     }
@@ -345,6 +547,11 @@ pub fn hit_test(
             if items.is_empty() {
                 if point_in_rect(px, py, layout.empty_cta_rect) {
                     return Some(HitAction::EmptyHeroAddVideo);
+                }
+                for (source, r) in &layout.empty_starter_rects {
+                    if point_in_rect(px, py, *r) {
+                        return Some(HitAction::EmptyStarterSource(*source));
+                    }
                 }
             } else if point_in_rect(px, py, layout.gallery_clip_rect) {
                 for (idx, item) in items.iter().enumerate() {
@@ -370,6 +577,31 @@ pub fn hit_test(
             }
             if point_in_rect(px, py, layout.display_mute_rect) {
                 return Some(HitAction::DisplayQuickMuteBtn);
+            }
+            if point_in_rect(px, py, layout.speed_capsule_rect) {
+                return Some(HitAction::SpeedSlider);
+            }
+            for (idx, (_, r)) in layout.speed_preset_rects.iter().enumerate() {
+                if point_in_rect(px, py, *r) {
+                    return Some(HitAction::SpeedPreset(idx));
+                }
+            }
+            if point_in_rect(px, py, layout.dimmer_capsule_rect) {
+                return Some(HitAction::DimmerSlider);
+            }
+            if point_in_rect(px, py, layout.dimmer_reset_rect) {
+                return Some(HitAction::DimmerReset);
+            }
+            for (mins, r) in &layout.playlist_interval_rects {
+                if point_in_rect(px, py, *r) {
+                    return Some(HitAction::SetPlaylistInterval(*mins));
+                }
+            }
+            if point_in_rect(px, py, layout.playlist_shuffle_rect) {
+                return Some(HitAction::TogglePlaylistShuffle);
+            }
+            if items.len() >= 2 && point_in_rect(px, py, layout.playlist_next_rect) {
+                return Some(HitAction::DisplayNextWallpaper);
             }
             for (mode, r) in &layout.fit_rects {
                 if point_in_rect(px, py, *r) {
@@ -423,6 +655,9 @@ pub fn hit_test(
             if point_in_rect(px, py, layout.toggle_mute_rect) {
                 return Some(HitAction::GeneralMuteToggle);
             }
+            if point_in_rect(px, py, layout.toggle_hotkeys_rect) {
+                return Some(HitAction::ToggleGlobalHotkeys);
+            }
             if point_in_rect(px, py, layout.open_config_rect) {
                 return Some(HitAction::OpenConfigFolder);
             }
@@ -435,8 +670,18 @@ pub fn hit_test(
     None
 }
 
-pub fn is_header_drag_zone(px: f32, py: f32, layout: &LayoutSnapshot) -> bool {
+pub fn is_header_drag_zone(
+    px: f32,
+    py: f32,
+    layout: &LayoutSnapshot,
+    starter_menu_open: bool,
+) -> bool {
     if py < 0.0 || px < 0.0 || px > BASE_W as f32 {
+        return false;
+    }
+    // While the Starter Hub popover is open on Library, keep clicks in HTCLIENT so the
+    // popover's top 4 px never drag the window and clicking the header dismisses the popover.
+    if starter_menu_open && layout.tab == Tab::Library {
         return false;
     }
     // Left sidebar brand lockup area above the first nav tab
@@ -453,9 +698,31 @@ pub fn is_header_drag_zone(px: f32, py: f32, layout: &LayoutSnapshot) -> bool {
                 return false;
             }
         }
+        if let Some(starter_r) = layout.header_starter_btn_rect {
+            if point_in_rect(px, py, starter_r) {
+                return false;
+            }
+        }
         return true;
     }
     false
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DragSlider {
+    Volume,
+    Speed,
+    Dimmer,
+}
+
+impl DragSlider {
+    fn committed_event(self) -> UiEvent {
+        match self {
+            Self::Volume => UiEvent::VolumeCommitted,
+            Self::Speed => UiEvent::PlaybackSpeedCommitted,
+            Self::Dimmer => UiEvent::DimmerCommitted,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -466,7 +733,8 @@ pub struct InteractionState {
     pub hover_action: Option<HitAction>,
     pub pressed_action: Option<HitAction>,
     pub rendered_hover_card: Option<usize>,
-    pub dragging_volume: bool,
+    dragging_slider: Option<DragSlider>,
+    pub starter_menu_open: bool,
     pub startup_enabled: bool,
     pub update_status: UpdateStatus,
 }
@@ -480,22 +748,35 @@ impl InteractionState {
             hover_action: None,
             pressed_action: None,
             rendered_hover_card: None,
-            dragging_volume: false,
+            dragging_slider: None,
+            starter_menu_open: false,
             startup_enabled,
             update_status: UpdateStatus::Idle,
         }
     }
 
-    pub fn switch_tab(&mut self, tab: Tab) {
+    pub fn switch_tab(&mut self, tab: Tab) -> Option<UiEvent> {
+        let committed = self.dragging_slider.take().map(DragSlider::committed_event);
         self.tab = tab;
         self.hover_action = None;
         self.pressed_action = None;
         self.rendered_hover_card = None;
-        self.dragging_volume = false;
+        self.starter_menu_open = false;
+        committed
+    }
+
+    pub fn dismiss_popover(&mut self) -> bool {
+        if self.starter_menu_open {
+            self.starter_menu_open = false;
+            self.hover_action = None;
+            self.pressed_action = None;
+            return true;
+        }
+        false
     }
 
     pub fn is_animating(&self) -> bool {
-        self.dragging_volume || (self.target_scroll_y - self.scroll_y).abs() > 0.35
+        self.dragging_slider.is_some() || (self.target_scroll_y - self.scroll_y).abs() > 0.35
     }
 
     pub fn tick_scroll(&mut self, item_count: usize) -> bool {
@@ -514,7 +795,7 @@ impl InteractionState {
     }
 
     pub fn on_wheel(&mut self, delta: i16, item_count: usize) {
-        if self.tab != Tab::Library {
+        if self.tab != Tab::Library || self.starter_menu_open {
             return;
         }
         let max_s = max_scroll_for(item_count);
@@ -541,16 +822,35 @@ impl InteractionState {
         monitors: &[MonitorInfo],
     ) -> Option<UiEvent> {
         let layout = compute_layout(self.tab, monitors.len() > 1);
-        if self.dragging_volume {
-            let new_vol = volume_from_x(px, layout.volume_capsule_rect);
-            if (cfg.volume - new_vol).abs() > 0.004 {
-                cfg.volume = new_vol;
-                if new_vol > 0.01 && cfg.muted {
-                    cfg.muted = false;
+        match self.dragging_slider {
+            Some(DragSlider::Volume) => {
+                let new_vol = volume_from_x(px, layout.volume_capsule_rect);
+                if (cfg.volume - new_vol).abs() > 0.004 {
+                    cfg.volume = new_vol;
+                    if new_vol > 0.01 && cfg.muted {
+                        cfg.muted = false;
+                    }
+                    return Some(UiEvent::VolumeChanged(new_vol));
                 }
-                return Some(UiEvent::VolumeChanged(new_vol));
+                return None;
             }
-            return None;
+            Some(DragSlider::Speed) => {
+                let new_speed = speed_from_x(px, layout.speed_capsule_rect);
+                if (cfg.playback_speed - new_speed).abs() > 0.004 {
+                    cfg.playback_speed = new_speed;
+                    return Some(UiEvent::PlaybackSpeedChanged(new_speed));
+                }
+                return None;
+            }
+            Some(DragSlider::Dimmer) => {
+                let new_dimmer = dimmer_from_x(px, layout.dimmer_capsule_rect);
+                if (cfg.dimmer - new_dimmer).abs() > 0.004 {
+                    cfg.dimmer = new_dimmer;
+                    return Some(UiEvent::DimmerChanged(new_dimmer));
+                }
+                return None;
+            }
+            None => {}
         }
         self.hover_action = hit_test(
             px,
@@ -560,6 +860,7 @@ impl InteractionState {
             self.scroll_y,
             self.rendered_hover_card,
             &self.update_status,
+            self.starter_menu_open,
         );
         if self.hovered_card_index(&cfg.library) != self.rendered_hover_card {
             self.rendered_hover_card = None;
@@ -575,6 +876,18 @@ impl InteractionState {
         monitors: &[MonitorInfo],
     ) -> Option<UiEvent> {
         let layout = compute_layout(self.tab, monitors.len() > 1);
+        if self.starter_menu_open && self.tab == Tab::Library {
+            let on_btn = layout
+                .header_starter_btn_rect
+                .is_some_and(|r| point_in_rect(px, py, r));
+            let in_pop = point_in_rect(px, py, layout.starter_popover_rect);
+            if !on_btn && !in_pop {
+                self.starter_menu_open = false;
+                self.hover_action = None;
+                self.pressed_action = None;
+                return None;
+            }
+        }
         let action = hit_test(
             px,
             py,
@@ -583,17 +896,33 @@ impl InteractionState {
             self.scroll_y,
             self.rendered_hover_card,
             &self.update_status,
+            self.starter_menu_open,
         );
         self.pressed_action = action.clone();
 
-        if matches!(action, Some(HitAction::VolumeSlider)) {
-            self.dragging_volume = true;
-            let new_vol = volume_from_x(px, layout.volume_capsule_rect);
-            cfg.volume = new_vol;
-            if new_vol > 0.01 && cfg.muted {
-                cfg.muted = false;
+        match action {
+            Some(HitAction::VolumeSlider) => {
+                self.dragging_slider = Some(DragSlider::Volume);
+                let new_vol = volume_from_x(px, layout.volume_capsule_rect);
+                cfg.volume = new_vol;
+                if new_vol > 0.01 && cfg.muted {
+                    cfg.muted = false;
+                }
+                return Some(UiEvent::VolumeChanged(new_vol));
             }
-            return Some(UiEvent::VolumeChanged(new_vol));
+            Some(HitAction::SpeedSlider) => {
+                self.dragging_slider = Some(DragSlider::Speed);
+                let new_speed = speed_from_x(px, layout.speed_capsule_rect);
+                cfg.playback_speed = new_speed;
+                return Some(UiEvent::PlaybackSpeedChanged(new_speed));
+            }
+            Some(HitAction::DimmerSlider) => {
+                self.dragging_slider = Some(DragSlider::Dimmer);
+                let new_dimmer = dimmer_from_x(px, layout.dimmer_capsule_rect);
+                cfg.dimmer = new_dimmer;
+                return Some(UiEvent::DimmerChanged(new_dimmer));
+            }
+            _ => {}
         }
         None
     }
@@ -605,11 +934,10 @@ impl InteractionState {
         cfg: &mut AppConfig,
         monitors: &[MonitorInfo],
     ) -> Option<UiEvent> {
-        let was_dragging = self.dragging_volume;
-        self.dragging_volume = false;
+        let dragged = self.dragging_slider.take();
         let pressed = self.pressed_action.take();
-        if was_dragging {
-            return Some(UiEvent::VolumeCommitted);
+        if let Some(slider) = dragged {
+            return Some(slider.committed_event());
         }
 
         let layout = compute_layout(self.tab, monitors.len() > 1);
@@ -621,6 +949,7 @@ impl InteractionState {
             self.scroll_y,
             self.rendered_hover_card,
             &self.update_status,
+            self.starter_menu_open,
         );
         let action = match (pressed, released) {
             (Some(p), Some(r)) if p == r => p,
@@ -629,18 +958,33 @@ impl InteractionState {
 
         match action {
             HitAction::CloseWindow => Some(UiEvent::CloseRequested),
-            HitAction::SwitchTab(t) => {
-                self.switch_tab(t);
-                None
-            }
+            HitAction::SwitchTab(t) => self.switch_tab(t),
             HitAction::HeaderAddVideo | HitAction::EmptyHeroAddVideo => {
                 Some(UiEvent::AddVideoRequested)
+            }
+            HitAction::HeaderStarterHub => {
+                self.starter_menu_open = !self.starter_menu_open;
+                self.hover_action = None;
+                None
+            }
+            HitAction::EmptyStarterSource(source) => Some(UiEvent::OpenStarterSource(source)),
+            HitAction::PopoverStarterSource(source) => {
+                self.starter_menu_open = false;
+                self.hover_action = None;
+                Some(UiEvent::OpenStarterSource(source))
             }
             HitAction::TogglePause => {
                 if cfg.library.is_empty() {
                     None
                 } else {
                     Some(UiEvent::TogglePauseRequested)
+                }
+            }
+            HitAction::SidebarNextBtn | HitAction::DisplayNextWallpaper => {
+                if cfg.library.len() >= 2 {
+                    Some(UiEvent::NextWallpaperRequested)
+                } else {
+                    None
                 }
             }
             HitAction::SidebarMuteBtn
@@ -663,7 +1007,27 @@ impl InteractionState {
                 self.target_scroll_y = self.target_scroll_y.min(max_s);
                 Some(UiEvent::ConfigChanged)
             }
-            HitAction::VolumeSlider => None,
+            HitAction::VolumeSlider | HitAction::SpeedSlider | HitAction::DimmerSlider => None,
+            HitAction::SpeedPreset(idx) => {
+                if let Some(&rate) = SPEED_PRESETS.get(idx) {
+                    cfg.playback_speed = clamp_playback_speed(rate);
+                    Some(UiEvent::PlaybackSpeedCommitted)
+                } else {
+                    None
+                }
+            }
+            HitAction::DimmerReset => {
+                cfg.dimmer = 0.0;
+                Some(UiEvent::DimmerCommitted)
+            }
+            HitAction::SetPlaylistInterval(mins) => {
+                cfg.playlist_interval_mins = mins;
+                Some(UiEvent::PlaylistSettingsChanged)
+            }
+            HitAction::TogglePlaylistShuffle => {
+                cfg.playlist_shuffle = !cfg.playlist_shuffle;
+                Some(UiEvent::PlaylistSettingsChanged)
+            }
             HitAction::SetFit(fit) => {
                 cfg.fit_mode = fit;
                 Some(UiEvent::ConfigChanged)
@@ -701,6 +1065,10 @@ impl InteractionState {
                 self.startup_enabled = !self.startup_enabled;
                 Some(UiEvent::StartupToggled(self.startup_enabled))
             }
+            HitAction::ToggleGlobalHotkeys => {
+                cfg.global_hotkeys = !cfg.global_hotkeys;
+                Some(UiEvent::GlobalHotkeysToggled(cfg.global_hotkeys))
+            }
             HitAction::GeneralCheckUpdates => match self.update_status {
                 UpdateStatus::Idle | UpdateStatus::UpToDate | UpdateStatus::Error(_) => {
                     Some(UiEvent::CheckForUpdates)
@@ -726,11 +1094,12 @@ impl InteractionState {
         }
     }
 
-    pub fn cancel_capture(&mut self) {
-        self.dragging_volume = false;
+    pub fn cancel_capture(&mut self) -> Option<UiEvent> {
+        let committed = self.dragging_slider.take().map(DragSlider::committed_event);
         self.pressed_action = None;
         self.hover_action = None;
         self.rendered_hover_card = None;
+        committed
     }
 }
 
@@ -938,11 +1307,16 @@ impl LibraryView {
         self.input.tab
     }
 
-    pub fn switch_tab(&mut self, tab: Tab, library: &[WallpaperItem]) {
-        self.input.switch_tab(tab);
+    pub fn starter_menu_open(&self) -> bool {
+        self.input.starter_menu_open
+    }
+
+    pub fn switch_tab(&mut self, tab: Tab, library: &[WallpaperItem]) -> Option<UiEvent> {
+        let ev = self.input.switch_tab(tab);
         if tab == Tab::Library {
             self.refresh_missing_files(library);
         }
+        ev
     }
 
     pub fn is_animating(&self) -> bool {
@@ -998,8 +1372,12 @@ impl LibraryView {
         ev
     }
 
-    pub fn cancel_capture(&mut self) {
-        self.input.cancel_capture();
+    pub fn cancel_capture(&mut self) -> Option<UiEvent> {
+        self.input.cancel_capture()
+    }
+
+    pub fn dismiss_popover(&mut self) -> bool {
+        self.input.dismiss_popover()
     }
 
     /// Refreshes the cached file-existence map unconditionally and returns whether anything changed.
@@ -1045,6 +1423,7 @@ impl LibraryView {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,
         gfx: &GfxContext,
@@ -1053,6 +1432,7 @@ impl LibraryView {
         playback: PlaybackState,
         thumbs: &ThumbnailLoader,
         update_status: &UpdateStatus,
+        hotkey_state: HotkeyState,
     ) -> std::result::Result<(), String> {
         self.sync_missing_cache(&cfg.library);
         self.input.update_status = update_status.clone();
@@ -1077,7 +1457,12 @@ impl LibraryView {
         self.render_stage_header(&layout, cfg.library.is_empty());
 
         match self.input.tab {
-            Tab::Library => self.render_library_tab(gfx, &layout, cfg, playback, thumbs),
+            Tab::Library => {
+                self.render_library_tab(gfx, &layout, cfg, playback, thumbs);
+                if self.input.starter_menu_open {
+                    self.render_starter_popover(&layout);
+                }
+            }
             Tab::Display => {
                 self.input.rendered_hover_card = None;
                 self.render_display_tab(&layout, cfg, monitors);
@@ -1088,7 +1473,7 @@ impl LibraryView {
             }
             Tab::General => {
                 self.input.rendered_hover_card = None;
-                self.render_general_tab(&layout, cfg, update_status);
+                self.render_general_tab(&layout, cfg, update_status, hotkey_state);
             }
         }
 
@@ -1205,8 +1590,9 @@ impl LibraryView {
 
         s.draw_line(22.0, 500.0, 178.0, 500.0, 1.0, (1.0, 1.0, 1.0, 0.08));
 
-        // Transport row: Play/Pause + Mute/Unmute pills
+        // Transport row: Play/Pause + Next Wallpaper + Mute/Unmute pills
         let empty = cfg.library.is_empty();
+        let can_next = cfg.library.len() >= 2;
         let play_r = layout.play_btn_rect;
         let play_hover = !empty && self.input.hover_action == Some(HitAction::TogglePause);
         let play_press = !empty && self.input.pressed_action == Some(HitAction::TogglePause);
@@ -1229,7 +1615,7 @@ impl LibraryView {
 
         let pcx = (play_r.left + play_r.right) * 0.5;
         let pcy = (play_r.top + play_r.bottom) * 0.5;
-        let play_alpha = if empty { 0.38 } else { 0.95 };
+        let play_alpha = if empty { 0.35 } else { 0.95 };
         let play_icon_col = (0.93, 0.95, 0.98, play_alpha);
         let show_play = cfg.paused_manual || playback != PlaybackState::Playing;
         if show_play {
@@ -1243,6 +1629,36 @@ impl LibraryView {
             s.fill_rounded_rect(rect_f(pcx - 4.5, pcy - 5.0, 3.0, 10.0), 1.0, play_icon_col);
             s.fill_rounded_rect(rect_f(pcx + 1.5, pcy - 5.0, 3.0, 10.0), 1.0, play_icon_col);
         }
+
+        let next_r = layout.next_btn_rect;
+        let next_hover = can_next && self.input.hover_action == Some(HitAction::SidebarNextBtn);
+        let next_press = can_next && self.input.pressed_action == Some(HitAction::SidebarNextBtn);
+        let next_bg = if !can_next {
+            (1.0, 1.0, 1.0, 0.03)
+        } else if next_press {
+            (1.0, 1.0, 1.0, 0.16)
+        } else if next_hover {
+            (1.0, 1.0, 1.0, 0.11)
+        } else {
+            (1.0, 1.0, 1.0, 0.065)
+        };
+        s.fill_rounded_rect(next_r, 8.0, next_bg);
+        s.stroke_rounded_rect(
+            next_r,
+            8.0,
+            1.0,
+            (1.0, 1.0, 1.0, if can_next { 0.11 } else { 0.05 }),
+        );
+        let ncx = (next_r.left + next_r.right) * 0.5;
+        let ncy = (next_r.top + next_r.bottom) * 0.5;
+        let next_col = (0.93, 0.95, 0.98, if can_next { 0.95 } else { 0.32 });
+        s.fill_triangle(
+            (ncx - 5.5, ncy - 5.0),
+            (ncx - 5.5, ncy + 5.0),
+            (ncx + 2.0, ncy),
+            next_col,
+        );
+        s.fill_rounded_rect(rect_f(ncx + 3.0, ncy - 5.0, 2.4, 10.0), 1.0, next_col);
 
         let mute_r = layout.mute_btn_rect;
         let mute_hover = self.input.hover_action == Some(HitAction::SidebarMuteBtn);
@@ -1365,6 +1781,42 @@ impl LibraryView {
             TEXT_HERO,
         );
 
+        if let Some(starter_r) = layout.header_starter_btn_rect {
+            let open = self.input.starter_menu_open;
+            let hover = self.input.hover_action == Some(HitAction::HeaderStarterHub);
+            let press = self.input.pressed_action == Some(HitAction::HeaderStarterHub);
+            let bg = if press {
+                (1.0, 1.0, 1.0, 0.16)
+            } else if open {
+                (ACCENT_CYAN.0, ACCENT_CYAN.1, ACCENT_CYAN.2, 0.18)
+            } else if hover {
+                (1.0, 1.0, 1.0, 0.12)
+            } else {
+                (1.0, 1.0, 1.0, 0.065)
+            };
+            s.fill_rounded_rect(starter_r, 8.5, bg);
+            s.stroke_rounded_rect(
+                starter_r,
+                8.5,
+                1.0,
+                if open {
+                    (ACCENT_CYAN.0, ACCENT_CYAN.1, ACCENT_CYAN.2, 0.55)
+                } else {
+                    (1.0, 1.0, 1.0, 0.11)
+                },
+            );
+            s.draw_text(
+                "Get Free 4K",
+                &self.fmt_pill,
+                starter_r,
+                if open {
+                    (ICY_CYAN.0, ICY_CYAN.1, ICY_CYAN.2, 0.98)
+                } else {
+                    TEXT_HERO
+                },
+            );
+        }
+
         if let Some(add_r) = layout.header_add_btn_rect {
             let hover = self.input.hover_action == Some(HitAction::HeaderAddVideo);
             let press = self.input.pressed_action == Some(HitAction::HeaderAddVideo);
@@ -1432,27 +1884,27 @@ impl LibraryView {
         if cfg.library.is_empty() {
             self.input.rendered_hover_card = None;
             let s = &self.surface;
-            // Smooth radial studio glow behind mascot (zero hard oval edges)
+            // Smooth radial studio glow behind mascot
             s.fill_radial_glow(
                 530.0,
-                196.0,
-                110.0,
-                80.0,
+                114.0,
+                104.0,
+                72.0,
                 (ACCENT_CYAN.0, ACCENT_CYAN.1, ACCENT_CYAN.2, 0.16),
                 (ACCENT_CYAN.0, ACCENT_CYAN.1, ACCENT_CYAN.2, 0.0),
             );
 
-            s.draw_bitmap(&self.logo_bmp, rect_f(496.0, 162.0, 68.0, 68.0), 1.0);
+            s.draw_bitmap(&self.logo_bmp, rect_f(498.0, 82.0, 64.0, 64.0), 1.0);
             s.draw_text(
                 "Your desktop, alive.",
                 &self.fmt_hero,
-                rect_f(330.0, 246.0, 400.0, 28.0),
+                rect_f(330.0, 156.0, 400.0, 28.0),
                 TEXT_HERO,
             );
             s.draw_text(
                 "Drop an MP4, WebM, or MOV anywhere here — hardware DXVA decoded.",
                 &self.fmt_empty_sub,
-                rect_f(290.0, 278.0, 480.0, 20.0),
+                rect_f(290.0, 188.0, 480.0, 20.0),
                 TEXT_MUTED,
             );
 
@@ -1470,14 +1922,82 @@ impl LibraryView {
             s.draw_text("+ Add Video", &self.fmt_cta, cta, OBSIDIAN_INK);
 
             let chips = [
-                (rect_f(387.0, 374.0, 100.0, 22.0), "Hardware DXVA"),
-                (rect_f(495.0, 374.0, 82.0, 22.0), "Auto-Pause"),
-                (rect_f(585.0, 374.0, 88.0, 22.0), "Zero-Idle UI"),
+                (rect_f(387.0, 272.0, 100.0, 22.0), "Hardware DXVA"),
+                (rect_f(495.0, 272.0, 82.0, 22.0), "Auto-Pause"),
+                (rect_f(585.0, 272.0, 88.0, 22.0), "Zero-Idle UI"),
             ];
             for (chip_r, chip_text) in chips {
                 s.fill_rounded_rect(chip_r, 11.0, (1.0, 1.0, 1.0, 0.045));
                 s.stroke_rounded_rect(chip_r, 11.0, 1.0, (1.0, 1.0, 1.0, 0.09));
                 s.draw_text(chip_text, &self.fmt_chip, chip_r, TEXT_MUTED);
+            }
+
+            // Curated Free 4K Wallpapers Starter Hub Card
+            let hub = layout.empty_starter_card_rect;
+            s.fill_rounded_rect(hub, 14.0, CARD_BG);
+            s.stroke_rounded_rect(hub, 14.0, 1.0, CARD_BORDER);
+            s.draw_text(
+                "Get Free 4K Wallpapers",
+                &self.fmt_row_title,
+                rect_f(hub.left + 20.0, hub.top + 14.0, 250.0, 22.0),
+                TEXT_HERO,
+            );
+            s.draw_text(
+                "Opens in browser · Zero background traffic",
+                &self.fmt_right,
+                rect_f(hub.right - 290.0, hub.top + 15.0, 270.0, 20.0),
+                TEXT_SUBTLE,
+            );
+
+            for (source, r) in &layout.empty_starter_rects {
+                let hover = self.input.hover_action == Some(HitAction::EmptyStarterSource(*source));
+                let press =
+                    self.input.pressed_action == Some(HitAction::EmptyStarterSource(*source));
+                let bg = if press {
+                    (1.0, 1.0, 1.0, 0.12)
+                } else if hover {
+                    (ACCENT_CYAN.0, ACCENT_CYAN.1, ACCENT_CYAN.2, 0.09)
+                } else {
+                    (0.032, 0.036, 0.044, 0.72)
+                };
+                let rim = if hover {
+                    (ACCENT_CYAN.0, ACCENT_CYAN.1, ACCENT_CYAN.2, 0.55)
+                } else {
+                    (1.0, 1.0, 1.0, 0.09)
+                };
+                s.fill_rounded_rect(*r, 10.0, bg);
+                s.stroke_rounded_rect(*r, 10.0, 1.0, rim);
+
+                s.fill_ellipse(
+                    r.left + 18.0,
+                    r.top + 22.0,
+                    3.5,
+                    3.5,
+                    (ICY_CYAN.0, ICY_CYAN.1, ICY_CYAN.2, if hover { 1.0 } else { 0.75 }),
+                );
+                s.draw_text(
+                    source.title(),
+                    &self.fmt_card_name,
+                    rect_f(r.left + 28.0, r.top + 12.0, r.right - r.left - 38.0, 20.0),
+                    TEXT_HERO,
+                );
+                s.draw_text(
+                    source.subtitle(),
+                    &self.fmt_sub,
+                    rect_f(r.left + 14.0, r.top + 40.0, r.right - r.left - 28.0, 18.0),
+                    TEXT_MUTED,
+                );
+                let domain_label = format!("{}  ↗", source.domain());
+                s.draw_text(
+                    &domain_label,
+                    &self.fmt_status,
+                    rect_f(r.left + 14.0, r.bottom - 28.0, r.right - r.left - 28.0, 18.0),
+                    if hover {
+                        (ICY_CYAN.0, ICY_CYAN.1, ICY_CYAN.2, 0.98)
+                    } else {
+                        TEXT_SUBTLE
+                    },
+                );
             }
             return;
         }
@@ -1682,6 +2202,68 @@ impl LibraryView {
         }
     }
 
+    fn render_starter_popover(&self, layout: &LayoutSnapshot) {
+        let s = &self.surface;
+        let pop = layout.starter_popover_rect;
+        // Soft drop shadow
+        s.fill_rounded_rect(
+            rect_f(pop.left - 2.0, pop.top + 4.0, pop.right - pop.left + 4.0, pop.bottom - pop.top + 4.0),
+            14.0,
+            (0.0, 0.0, 0.0, 0.45),
+        );
+        s.fill_rounded_rect(pop, 12.0, (0.048, 0.052, 0.064, 0.98));
+        s.stroke_rounded_rect(pop, 12.0, 1.0, (1.0, 1.0, 1.0, 0.16));
+
+        s.draw_text(
+            "GET FREE 4K WALLPAPERS",
+            &self.fmt_section,
+            rect_f(pop.left + 12.0, pop.top + 10.0, pop.right - pop.left - 24.0, 16.0),
+            TEXT_SUBTLE,
+        );
+
+        for (source, r) in &layout.starter_popover_item_rects {
+            let hover = self.input.hover_action == Some(HitAction::PopoverStarterSource(*source));
+            let press =
+                self.input.pressed_action == Some(HitAction::PopoverStarterSource(*source));
+            if press {
+                s.fill_rounded_rect(*r, 8.0, (1.0, 1.0, 1.0, 0.14));
+            } else if hover {
+                s.fill_rounded_rect(*r, 8.0, (ACCENT_CYAN.0, ACCENT_CYAN.1, ACCENT_CYAN.2, 0.12));
+                s.stroke_rounded_rect(
+                    *r,
+                    8.0,
+                    1.0,
+                    (ACCENT_CYAN.0, ACCENT_CYAN.1, ACCENT_CYAN.2, 0.45),
+                );
+            } else {
+                s.fill_rounded_rect(*r, 8.0, (1.0, 1.0, 1.0, 0.035));
+            }
+
+            s.draw_text(
+                source.title(),
+                &self.fmt_card_name,
+                rect_f(r.left + 10.0, r.top + 4.0, r.right - r.left - 40.0, 18.0),
+                TEXT_HERO,
+            );
+            s.draw_text(
+                source.subtitle(),
+                &self.fmt_sub,
+                rect_f(r.left + 10.0, r.top + 21.0, r.right - r.left - 40.0, 16.0),
+                TEXT_MUTED,
+            );
+            s.draw_text(
+                "↗",
+                &self.fmt_right,
+                rect_f(r.right - 26.0, r.top, 16.0, r.bottom - r.top),
+                if hover {
+                    (ICY_CYAN.0, ICY_CYAN.1, ICY_CYAN.2, 0.98)
+                } else {
+                    TEXT_SUBTLE
+                },
+            );
+        }
+    }
+
     fn render_display_tab(
         &self,
         layout: &LayoutSnapshot,
@@ -1690,24 +2272,25 @@ impl LibraryView {
     ) {
         let s = &self.surface;
 
-        self.draw_section_label("AUDIO", 64.0);
+        self.draw_section_label("AUDIO & PLAYBACK", 56.0);
         let ac = layout.audio_card_rect;
         s.fill_rounded_rect(ac, 12.0, CARD_BG);
         s.stroke_rounded_rect(ac, 12.0, 1.0, CARD_BORDER);
+
+        // Row 1: Volume (y: 72..124)
         s.draw_text(
             "Wallpaper Volume",
             &self.fmt_row_title,
-            rect_f(246.0, 97.0, 166.0, 20.0),
+            rect_f(246.0, 79.0, 166.0, 19.0),
             TEXT_HERO,
         );
         s.draw_text(
             "Hardware audio stream",
             &self.fmt_sub,
-            rect_f(246.0, 119.0, 166.0, 18.0),
+            rect_f(246.0, 99.0, 166.0, 17.0),
             TEXT_MUTED,
         );
 
-        // 30px Glass Capsule Slider
         let cap = layout.volume_capsule_rect;
         s.fill_rounded_rect(cap, 15.0, (0.0, 0.0, 0.0, 0.36));
         s.stroke_rounded_rect(cap, 15.0, 1.0, (1.0, 1.0, 1.0, 0.11));
@@ -1719,15 +2302,19 @@ impl LibraryView {
         };
         let cap_w = cap.right - cap.left;
         let fill_w = cap_w * eff_vol;
-        if eff_vol > 0.01 {
+        let vol_fill_right = if eff_vol > 0.01 {
+            let actual_w = (fill_w - 2.0).max(28.0);
             s.fill_rounded_rect(
-                rect_f(cap.left + 1.0, cap.top + 1.0, (fill_w - 2.0).max(28.0), 28.0),
+                rect_f(cap.left + 1.0, cap.top + 1.0, actual_w, 28.0),
                 14.0,
                 (0.90, 0.93, 0.97, 0.90),
             );
-        }
+            cap.left + 1.0 + actual_w
+        } else {
+            cap.left
+        };
 
-        let speaker_light = fill_w < 34.0;
+        let speaker_light = vol_fill_right < cap.left + 32.0;
         let sp_col = if speaker_light {
             (0.84, 0.88, 0.94, 0.92)
         } else {
@@ -1742,19 +2329,16 @@ impl LibraryView {
         );
 
         let pct = format!("{}%", (eff_vol * 100.0).round() as u32);
-        let pct_col = if fill_w > (cap_w - 40.0) {
-            OBSIDIAN_INK
-        } else {
-            TEXT_MUTED
-        };
-        s.draw_text(
+        self.draw_split_contrast_text(
             &pct,
             &self.fmt_right,
             rect_f(cap.right - 52.0, cap.top, 40.0, 30.0),
-            pct_col,
+            cap,
+            vol_fill_right,
+            OBSIDIAN_INK,
+            (0.88, 0.91, 0.96, 0.95),
         );
 
-        // Quick Mute pill
         let dm = layout.display_mute_rect;
         let dm_hover = self.input.hover_action == Some(HitAction::DisplayQuickMuteBtn);
         let dm_press = self.input.pressed_action == Some(HitAction::DisplayQuickMuteBtn);
@@ -1789,8 +2373,260 @@ impl LibraryView {
             },
         );
 
-        // Scaling & Aspect section
-        self.draw_section_label("SCALING & ASPECT", 172.0);
+        s.draw_line(246.0, 124.0, 816.0, 124.0, 1.0, (1.0, 1.0, 1.0, 0.065));
+
+        // Row 2: Playback Speed (y: 124..176)
+        s.draw_text(
+            "Playback Speed",
+            &self.fmt_row_title,
+            rect_f(246.0, 131.0, 166.0, 19.0),
+            TEXT_HERO,
+        );
+        s.draw_text(
+            "0.25× – 2.0× native rate",
+            &self.fmt_sub,
+            rect_f(246.0, 151.0, 166.0, 17.0),
+            TEXT_MUTED,
+        );
+
+        let sp = layout.speed_capsule_rect;
+        s.fill_rounded_rect(sp, 15.0, (0.0, 0.0, 0.0, 0.36));
+        s.stroke_rounded_rect(sp, 15.0, 1.0, (1.0, 1.0, 1.0, 0.11));
+        let speed = clamp_playback_speed(cfg.playback_speed);
+        let speed_frac =
+            ((speed - PLAYBACK_SPEED_MIN) / (PLAYBACK_SPEED_MAX - PLAYBACK_SPEED_MIN)).clamp(0.0, 1.0);
+        let sp_w = sp.right - sp.left;
+        let sp_actual_w = (sp_w * speed_frac - 2.0).max(26.0);
+        s.fill_rounded_rect(
+            rect_f(sp.left + 1.0, sp.top + 1.0, sp_actual_w, 28.0),
+            14.0,
+            (0.90, 0.93, 0.97, 0.90),
+        );
+        let speed_fill_right = sp.left + 1.0 + sp_actual_w;
+        let speed_label = format!("{speed:.2}×");
+        self.draw_split_contrast_text(
+            &speed_label,
+            &self.fmt_right,
+            rect_f(sp.right - 56.0, sp.top, 46.0, 30.0),
+            sp,
+            speed_fill_right,
+            OBSIDIAN_INK,
+            (0.88, 0.91, 0.96, 0.95),
+        );
+
+        for (idx, (preset, r)) in layout.speed_preset_rects.iter().enumerate() {
+            let active = (speed - *preset).abs() < 0.01;
+            let hover = self.input.hover_action == Some(HitAction::SpeedPreset(idx));
+            let press = self.input.pressed_action == Some(HitAction::SpeedPreset(idx));
+            let bg = if press {
+                (1.0, 1.0, 1.0, 0.18)
+            } else if active {
+                (ICY_CYAN.0, ICY_CYAN.1, ICY_CYAN.2, 0.16)
+            } else if hover {
+                (1.0, 1.0, 1.0, 0.11)
+            } else {
+                (1.0, 1.0, 1.0, 0.055)
+            };
+            s.fill_rounded_rect(*r, 8.0, bg);
+            s.stroke_rounded_rect(
+                *r,
+                8.0,
+                1.0,
+                if active {
+                    (ICY_CYAN.0, ICY_CYAN.1, ICY_CYAN.2, 0.48)
+                } else {
+                    (1.0, 1.0, 1.0, 0.10)
+                },
+            );
+            let label = match idx {
+                0 => "0.5×",
+                1 => "1.0×",
+                2 => "1.5×",
+                _ => "2.0×",
+            };
+            s.draw_text(
+                label,
+                &self.fmt_pill,
+                *r,
+                if active {
+                    (ICY_CYAN.0, ICY_CYAN.1, ICY_CYAN.2, 0.98)
+                } else {
+                    TEXT_MUTED
+                },
+            );
+        }
+
+        s.draw_line(246.0, 176.0, 816.0, 176.0, 1.0, (1.0, 1.0, 1.0, 0.065));
+
+        // Row 3: Desktop Dimmer (y: 176..228)
+        s.draw_text(
+            "Desktop Dimmer",
+            &self.fmt_row_title,
+            rect_f(246.0, 183.0, 166.0, 19.0),
+            TEXT_HERO,
+        );
+        s.draw_text(
+            "Zero-cost DComp scrim",
+            &self.fmt_sub,
+            rect_f(246.0, 203.0, 166.0, 17.0),
+            TEXT_MUTED,
+        );
+
+        let dim_cap = layout.dimmer_capsule_rect;
+        s.fill_rounded_rect(dim_cap, 15.0, (0.0, 0.0, 0.0, 0.36));
+        s.stroke_rounded_rect(dim_cap, 15.0, 1.0, (1.0, 1.0, 1.0, 0.11));
+        let dimmer = clamp_dimmer(cfg.dimmer);
+        let dim_frac = (dimmer / DIMMER_MAX).clamp(0.0, 1.0);
+        let dim_w = dim_cap.right - dim_cap.left;
+        let dim_fill_right = if dim_frac > 0.005 {
+            let actual_w = (dim_w * dim_frac - 2.0).max(28.0);
+            s.fill_rounded_rect(
+                rect_f(dim_cap.left + 1.0, dim_cap.top + 1.0, actual_w, 28.0),
+                14.0,
+                (0.90, 0.93, 0.97, 0.90),
+            );
+            dim_cap.left + 1.0 + actual_w
+        } else {
+            dim_cap.left
+        };
+        let dim_pct = format!("{}%", (dimmer * 100.0).round() as u32);
+        self.draw_split_contrast_text(
+            &dim_pct,
+            &self.fmt_right,
+            rect_f(dim_cap.right - 52.0, dim_cap.top, 40.0, 30.0),
+            dim_cap,
+            dim_fill_right,
+            OBSIDIAN_INK,
+            (0.88, 0.91, 0.96, 0.95),
+        );
+
+        let dr = layout.dimmer_reset_rect;
+        let dim_active = dimmer > 0.001;
+        let dr_hover = self.input.hover_action == Some(HitAction::DimmerReset);
+        let dr_press = self.input.pressed_action == Some(HitAction::DimmerReset);
+        let dr_bg = if dr_press {
+            (1.0, 1.0, 1.0, 0.18)
+        } else if dr_hover {
+            (1.0, 1.0, 1.0, 0.12)
+        } else if dim_active {
+            (1.0, 1.0, 1.0, 0.07)
+        } else {
+            (1.0, 1.0, 1.0, 0.035)
+        };
+        s.fill_rounded_rect(dr, 9.0, dr_bg);
+        s.stroke_rounded_rect(
+            dr,
+            9.0,
+            1.0,
+            (1.0, 1.0, 1.0, if dim_active { 0.12 } else { 0.07 }),
+        );
+        s.draw_text(
+            if dim_active { "Reset" } else { "Off" },
+            &self.fmt_pill,
+            dr,
+            if dim_active { TEXT_HERO } else { TEXT_SUBTLE },
+        );
+
+        // Playlist Rotation card (y: 254..310)
+        self.draw_section_label("PLAYLIST ROTATION", 238.0);
+        let pc = layout.playlist_card_rect;
+        s.fill_rounded_rect(pc, 12.0, CARD_BG);
+        s.stroke_rounded_rect(pc, 12.0, 1.0, CARD_BORDER);
+        s.draw_text(
+            "Auto-Rotate",
+            &self.fmt_row_title,
+            rect_f(246.0, 263.0, 180.0, 19.0),
+            TEXT_HERO,
+        );
+        s.draw_text(
+            "Advances only while playing",
+            &self.fmt_sub,
+            rect_f(246.0, 283.0, 184.0, 17.0),
+            TEXT_MUTED,
+        );
+
+        let iv_outer = rect_f(441.0, 266.0, 190.0, 32.0);
+        s.fill_rounded_rect(iv_outer, 10.0, (0.0, 0.0, 0.0, 0.36));
+        s.stroke_rounded_rect(iv_outer, 10.0, 1.0, (1.0, 1.0, 1.0, 0.10));
+        for (mins, r) in &layout.playlist_interval_rects {
+            let label = match mins {
+                0 => "Off",
+                15 => "15m",
+                30 => "30m",
+                _ => "60m",
+            };
+            self.draw_seg_item(
+                *r,
+                label,
+                cfg.playlist_interval_mins == *mins,
+                self.input.hover_action == Some(HitAction::SetPlaylistInterval(*mins)),
+            );
+        }
+
+        let sh_r = layout.playlist_shuffle_rect;
+        let sh_hover = self.input.hover_action == Some(HitAction::TogglePlaylistShuffle);
+        let sh_press = self.input.pressed_action == Some(HitAction::TogglePlaylistShuffle);
+        let sh_bg = if sh_press {
+            (1.0, 1.0, 1.0, 0.18)
+        } else if cfg.playlist_shuffle {
+            (ICY_CYAN.0, ICY_CYAN.1, ICY_CYAN.2, if sh_hover { 0.22 } else { 0.15 })
+        } else if sh_hover {
+            (1.0, 1.0, 1.0, 0.12)
+        } else {
+            (1.0, 1.0, 1.0, 0.065)
+        };
+        s.fill_rounded_rect(sh_r, 9.0, sh_bg);
+        s.stroke_rounded_rect(
+            sh_r,
+            9.0,
+            1.0,
+            if cfg.playlist_shuffle {
+                (ICY_CYAN.0, ICY_CYAN.1, ICY_CYAN.2, 0.45)
+            } else {
+                (1.0, 1.0, 1.0, 0.11)
+            },
+        );
+        s.draw_text(
+            "Shuffle",
+            &self.fmt_pill,
+            sh_r,
+            if cfg.playlist_shuffle {
+                (ICY_CYAN.0, ICY_CYAN.1, ICY_CYAN.2, 0.98)
+            } else {
+                TEXT_HERO
+            },
+        );
+
+        let can_next = cfg.library.len() >= 2;
+        let nx_r = layout.playlist_next_rect;
+        let nx_hover = can_next && self.input.hover_action == Some(HitAction::DisplayNextWallpaper);
+        let nx_press =
+            can_next && self.input.pressed_action == Some(HitAction::DisplayNextWallpaper);
+        let nx_bg = if !can_next {
+            (1.0, 1.0, 1.0, 0.03)
+        } else if nx_press {
+            (1.0, 1.0, 1.0, 0.18)
+        } else if nx_hover {
+            (1.0, 1.0, 1.0, 0.12)
+        } else {
+            (1.0, 1.0, 1.0, 0.065)
+        };
+        s.fill_rounded_rect(nx_r, 9.0, nx_bg);
+        s.stroke_rounded_rect(
+            nx_r,
+            9.0,
+            1.0,
+            (1.0, 1.0, 1.0, if can_next { 0.12 } else { 0.06 }),
+        );
+        s.draw_text(
+            "Next ▸",
+            &self.fmt_pill,
+            nx_r,
+            if can_next { TEXT_HERO } else { TEXT_SUBTLE },
+        );
+
+        // Scaling & Aspect section (y: 320..436)
+        self.draw_section_label("SCALING & ASPECT", 320.0);
         for (mode, card) in &layout.fit_rects {
             let active = cfg.fit_mode == *mode;
             let hovered = self.input.hover_action == Some(HitAction::SetFit(*mode));
@@ -1823,19 +2659,19 @@ impl LibraryView {
             s.draw_text(
                 title,
                 &self.fmt_fit_title,
-                rect_f(card.left + 12.0, card.top + 96.0, 168.0, 20.0),
+                rect_f(card.left + 12.0, card.top + 61.0, 168.0, 18.0),
                 if active { TEXT_HERO } else { (0.86, 0.89, 0.94, 0.95) },
             );
             s.draw_text(
                 caption,
                 &self.fmt_chip,
-                rect_f(card.left + 10.0, card.top + 116.0, 172.0, 18.0),
+                rect_f(card.left + 10.0, card.top + 79.0, 172.0, 16.0),
                 TEXT_MUTED,
             );
         }
 
-        // Target Display section
-        self.draw_section_label("TARGET DISPLAY", 356.0);
+        // Target Display section (y: 446..544)
+        self.draw_section_label("TARGET DISPLAY", 446.0);
         let tc = layout.target_card_rect;
         s.fill_rounded_rect(tc, 12.0, CARD_BG);
         s.stroke_rounded_rect(tc, 12.0, 1.0, CARD_BORDER);
@@ -1843,7 +2679,7 @@ impl LibraryView {
         s.draw_text(
             "Active Surface",
             &self.fmt_row_title,
-            rect_f(246.0, 392.0, 200.0, 22.0),
+            rect_f(246.0, 477.0, 200.0, 22.0),
             TEXT_HERO,
         );
 
@@ -1882,11 +2718,11 @@ impl LibraryView {
             );
         }
 
-        s.draw_line(246.0, 430.0, 814.0, 430.0, 1.0, (1.0, 1.0, 1.0, 0.07));
+        s.draw_line(246.0, 511.0, 816.0, 511.0, 1.0, (1.0, 1.0, 1.0, 0.07));
 
         s.fill_ellipse(
             250.0,
-            451.0,
+            527.0,
             3.5,
             3.5,
             (ICY_CYAN.0, ICY_CYAN.1, ICY_CYAN.2, 0.96),
@@ -1895,32 +2731,32 @@ impl LibraryView {
         s.draw_text(
             &summary,
             &self.fmt_body,
-            rect_f(262.0, 440.0, 550.0, 22.0),
+            rect_f(262.0, 516.0, 550.0, 22.0),
             TEXT_MUTED,
         );
     }
 
     fn draw_fit_diagram(&self, card: D2D_RECT_F, mode: FitMode, active: bool) {
         let s = &self.surface;
-        let mon = rect_f(card.left + 50.0, card.top + 18.0, 92.0, 54.0);
+        let mon = rect_f(card.left + 58.0, card.top + 10.0, 76.0, 42.0);
         // Stand neck and base
         let mcx = (mon.left + mon.right) * 0.5;
         s.fill_rounded_rect(
-            rect_f(mcx - 3.0, mon.bottom, 6.0, 7.0),
+            rect_f(mcx - 2.5, mon.bottom, 5.0, 5.0),
             1.0,
             (1.0, 1.0, 1.0, 0.18),
         );
         s.fill_rounded_rect(
-            rect_f(mcx - 16.0, mon.bottom + 7.0, 32.0, 3.0),
-            1.5,
+            rect_f(mcx - 13.0, mon.bottom + 5.0, 26.0, 2.5),
+            1.2,
             (1.0, 1.0, 1.0, 0.24),
         );
 
         // Monitor bezel
-        s.fill_rounded_rect(mon, 6.0, (0.03, 0.04, 0.06, 0.90));
+        s.fill_rounded_rect(mon, 5.0, (0.03, 0.04, 0.06, 0.90));
         s.stroke_rounded_rect(
             mon,
-            6.0,
+            5.0,
             1.2,
             if active {
                 (1.0, 1.0, 1.0, 0.36)
@@ -1929,7 +2765,7 @@ impl LibraryView {
             },
         );
 
-        let screen = rect_f(mon.left + 5.0, mon.top + 5.0, 82.0, 44.0);
+        let screen = rect_f(mon.left + 4.0, mon.top + 4.0, 68.0, 34.0);
         let cyan_fill = if active {
             (ACCENT_CYAN.0, ACCENT_CYAN.1, ACCENT_CYAN.2, 0.28)
         } else {
@@ -1943,36 +2779,29 @@ impl LibraryView {
 
         match mode {
             FitMode::Fill => {
-                s.fill_rounded_rect(screen, 3.0, cyan_fill);
-                s.stroke_rounded_rect(screen, 3.0, 1.2, cyan_stroke);
-                // Subtle crop ticks at top/bottom/sides
-                s.draw_line(screen.left + 12.0, screen.top + 3.0, screen.right - 12.0, screen.top + 3.0, 1.2, (ICY_CYAN.0, ICY_CYAN.1, ICY_CYAN.2, 0.55));
-                s.draw_line(screen.left + 12.0, screen.bottom - 3.0, screen.right - 12.0, screen.bottom - 3.0, 1.2, (ICY_CYAN.0, ICY_CYAN.1, ICY_CYAN.2, 0.55));
+                s.fill_rounded_rect(screen, 2.5, cyan_fill);
+                s.stroke_rounded_rect(screen, 2.5, 1.1, cyan_stroke);
+                s.draw_line(screen.left + 10.0, screen.top + 2.5, screen.right - 10.0, screen.top + 2.5, 1.1, (ICY_CYAN.0, ICY_CYAN.1, ICY_CYAN.2, 0.55));
+                s.draw_line(screen.left + 10.0, screen.bottom - 2.5, screen.right - 10.0, screen.bottom - 2.5, 1.1, (ICY_CYAN.0, ICY_CYAN.1, ICY_CYAN.2, 0.55));
             }
             FitMode::Fit => {
-                // Dark letterbox background + centered 16:9-ish inner frame
-                s.fill_rounded_rect(screen, 3.0, (0.015, 0.02, 0.03, 0.95));
-                let inner = rect_f(screen.left + 14.0, screen.top + 4.0, 54.0, 36.0);
-                s.fill_rounded_rect(inner, 2.5, cyan_fill);
-                s.stroke_rounded_rect(inner, 2.5, 1.2, cyan_stroke);
+                s.fill_rounded_rect(screen, 2.5, (0.015, 0.02, 0.03, 0.95));
+                let inner = rect_f(screen.left + 12.0, screen.top + 3.0, 44.0, 28.0);
+                s.fill_rounded_rect(inner, 2.0, cyan_fill);
+                s.stroke_rounded_rect(inner, 2.0, 1.1, cyan_stroke);
             }
             FitMode::Stretch => {
-                s.fill_rounded_rect(screen, 3.0, cyan_fill);
-                s.stroke_rounded_rect(screen, 3.0, 1.2, cyan_stroke);
-                // 4 corner outward chevrons
+                s.fill_rounded_rect(screen, 2.5, cyan_fill);
+                s.stroke_rounded_rect(screen, 2.5, 1.1, cyan_stroke);
                 let c = cyan_stroke;
-                // Top-left
-                s.draw_line(screen.left + 6.0, screen.top + 6.0, screen.left + 12.0, screen.top + 6.0, 1.4, c);
-                s.draw_line(screen.left + 6.0, screen.top + 6.0, screen.left + 6.0, screen.top + 12.0, 1.4, c);
-                // Top-right
-                s.draw_line(screen.right - 6.0, screen.top + 6.0, screen.right - 12.0, screen.top + 6.0, 1.4, c);
-                s.draw_line(screen.right - 6.0, screen.top + 6.0, screen.right - 6.0, screen.top + 12.0, 1.4, c);
-                // Bottom-left
-                s.draw_line(screen.left + 6.0, screen.bottom - 6.0, screen.left + 12.0, screen.bottom - 6.0, 1.4, c);
-                s.draw_line(screen.left + 6.0, screen.bottom - 6.0, screen.left + 6.0, screen.bottom - 12.0, 1.4, c);
-                // Bottom-right
-                s.draw_line(screen.right - 6.0, screen.bottom - 6.0, screen.right - 12.0, screen.bottom - 6.0, 1.4, c);
-                s.draw_line(screen.right - 6.0, screen.bottom - 6.0, screen.right - 6.0, screen.bottom - 12.0, 1.4, c);
+                s.draw_line(screen.left + 5.0, screen.top + 5.0, screen.left + 10.0, screen.top + 5.0, 1.3, c);
+                s.draw_line(screen.left + 5.0, screen.top + 5.0, screen.left + 5.0, screen.top + 10.0, 1.3, c);
+                s.draw_line(screen.right - 5.0, screen.top + 5.0, screen.right - 10.0, screen.top + 5.0, 1.3, c);
+                s.draw_line(screen.right - 5.0, screen.top + 5.0, screen.right - 5.0, screen.top + 10.0, 1.3, c);
+                s.draw_line(screen.left + 5.0, screen.bottom - 5.0, screen.left + 10.0, screen.bottom - 5.0, 1.3, c);
+                s.draw_line(screen.left + 5.0, screen.bottom - 5.0, screen.left + 5.0, screen.bottom - 10.0, 1.3, c);
+                s.draw_line(screen.right - 5.0, screen.bottom - 5.0, screen.right - 10.0, screen.bottom - 5.0, 1.3, c);
+                s.draw_line(screen.right - 5.0, screen.bottom - 5.0, screen.right - 5.0, screen.bottom - 10.0, 1.3, c);
             }
         }
     }
@@ -2092,27 +2921,28 @@ impl LibraryView {
         layout: &LayoutSnapshot,
         cfg: &AppConfig,
         update_status: &UpdateStatus,
+        hotkey_state: HotkeyState,
     ) {
         let s = &self.surface;
 
-        // Brand card (y: 64..128)
+        // Brand card (y: 58..114)
         let bc = layout.brand_card_rect;
         s.fill_rounded_rect(bc, 12.0, CARD_BG);
         s.stroke_rounded_rect(bc, 12.0, 1.0, CARD_BORDER);
-        s.draw_bitmap(&self.logo_bmp, rect_f(244.0, 75.0, 42.0, 42.0), 1.0);
+        s.draw_bitmap(&self.logo_bmp, rect_f(244.0, 67.0, 38.0, 38.0), 1.0);
         s.draw_text(
             "ChalzWall",
             &self.fmt_brand,
-            rect_f(298.0, 74.0, 240.0, 22.0),
+            rect_f(294.0, 66.0, 240.0, 20.0),
             TEXT_HERO,
         );
         s.draw_text(
             "Pure-Rust DirectComposition Live Wallpaper Engine",
             &self.fmt_body,
-            rect_f(298.0, 98.0, 420.0, 18.0),
+            rect_f(294.0, 88.0, 420.0, 18.0),
             TEXT_MUTED,
         );
-        let ver_badge = rect_f(734.0, 84.0, 80.0, 24.0);
+        let ver_badge = rect_f(734.0, 74.0, 80.0, 24.0);
         s.fill_rounded_rect(ver_badge, 12.0, (1.0, 1.0, 1.0, 0.065));
         s.stroke_rounded_rect(ver_badge, 12.0, 1.0, (1.0, 1.0, 1.0, 0.11));
         s.draw_text(
@@ -2122,8 +2952,8 @@ impl LibraryView {
             TEXT_MUTED,
         );
 
-        // Updates Bento Card (label y = 142, card y: 160..272)
-        self.draw_section_label("UPDATES", 142.0);
+        // Updates Bento Card (label y = 124, card y: 140..244)
+        self.draw_section_label("UPDATES", 124.0);
         let uc = layout.updates_card_rect;
         s.fill_rounded_rect(uc, 12.0, CARD_BG);
         s.stroke_rounded_rect(uc, 12.0, 1.0, CARD_BORDER);
@@ -2185,7 +3015,7 @@ impl LibraryView {
             ),
         };
 
-        let row1_title_y = 160.0 + (56.0 - 38.0) * 0.5;
+        let row1_title_y = 140.0 + (52.0 - 38.0) * 0.5;
         let title_x = if let Some(dot) = dot_col {
             let dot_cy = row1_title_y + 10.0;
             s.fill_ellipse(250.5, dot_cy, 6.0, 6.0, (dot.0, dot.1, dot.2, 0.18));
@@ -2243,10 +3073,10 @@ impl LibraryView {
             }
         }
 
-        s.draw_line(246.0, 216.0, 814.0, 216.0, 1.0, (1.0, 1.0, 1.0, 0.065));
+        s.draw_line(246.0, 192.0, 814.0, 192.0, 1.0, (1.0, 1.0, 1.0, 0.065));
         self.draw_setting_toggle_row(
-            216.0,
-            56.0,
+            192.0,
+            52.0,
             "Check for Updates Automatically",
             "Quietly check GitHub Releases on launch",
             layout.toggle_auto_update_rect,
@@ -2254,44 +3084,62 @@ impl LibraryView {
             HitAction::GeneralAutoUpdateToggle,
         );
 
-        // Preferences Bento Card (label y = 288, card y: 306..468)
-        self.draw_section_label("PREFERENCES", 288.0);
+        // Preferences Bento Card (label y = 254, card y: 270..478)
+        self.draw_section_label("PREFERENCES", 254.0);
         let pc = layout.prefs_card_rect;
         s.fill_rounded_rect(pc, 12.0, CARD_BG);
         s.stroke_rounded_rect(pc, 12.0, 1.0, CARD_BORDER);
 
         self.draw_setting_toggle_row(
-            306.0,
-            54.0,
+            270.0,
+            52.0,
             "Launch at Windows Startup",
             "Start silently in the system tray when signing in.",
             layout.toggle_startup_rect,
             self.input.startup_enabled,
             HitAction::ToggleStartup,
         );
-        s.draw_line(246.0, 360.0, 814.0, 360.0, 1.0, (1.0, 1.0, 1.0, 0.065));
+        s.draw_line(246.0, 322.0, 814.0, 322.0, 1.0, (1.0, 1.0, 1.0, 0.065));
         self.draw_setting_toggle_row(
-            360.0,
-            54.0,
+            322.0,
+            52.0,
             "Mute Audio by Default",
             "Keep live wallpaper audio muted unless unmuted.",
             layout.toggle_mute_rect,
             cfg.muted,
             HitAction::GeneralMuteToggle,
         );
-        s.draw_line(246.0, 414.0, 814.0, 414.0, 1.0, (1.0, 1.0, 1.0, 0.065));
+        s.draw_line(246.0, 374.0, 814.0, 374.0, 1.0, (1.0, 1.0, 1.0, 0.065));
 
-        // Row 3: Open Config Folder (y: 414..468)
+        // Row 3: Global Hotkeys (y: 374..426)
+        let (hk_sub, hk_conflict) = hotkey_state.summary();
+        self.draw_setting_toggle_row_colored(
+            374.0,
+            52.0,
+            "Global Hotkeys (Ctrl+Shift+Alt+P / N)",
+            hk_sub,
+            if hk_conflict {
+                (AMBER_AUTO.0, AMBER_AUTO.1, AMBER_AUTO.2, 0.94)
+            } else {
+                TEXT_MUTED
+            },
+            layout.toggle_hotkeys_rect,
+            cfg.global_hotkeys,
+            HitAction::ToggleGlobalHotkeys,
+        );
+        s.draw_line(246.0, 426.0, 814.0, 426.0, 1.0, (1.0, 1.0, 1.0, 0.065));
+
+        // Row 4: Open Config Folder (y: 426..478)
         s.draw_text(
             "Open Config Folder",
             &self.fmt_row_title,
-            rect_f(246.0, 422.0, 460.0, 20.0),
+            rect_f(246.0, 433.0, 460.0, 20.0),
             TEXT_HERO,
         );
         s.draw_text(
             "View saved config.json and library manifest.",
             &self.fmt_sub,
-            rect_f(246.0, 443.0, 460.0, 17.0),
+            rect_f(246.0, 454.0, 460.0, 17.0),
             TEXT_MUTED,
         );
         let open_r = layout.open_config_rect;
@@ -2308,7 +3156,7 @@ impl LibraryView {
         s.stroke_rounded_rect(open_r, 8.0, 1.0, (1.0, 1.0, 1.0, 0.12));
         s.draw_text("Open", &self.fmt_pill, open_r, TEXT_HERO);
 
-        // Footer (y: 492..526)
+        // Footer (y: 498..532)
         s.draw_text(
             concat!(
                 "ChalzWall v",
@@ -2316,7 +3164,7 @@ impl LibraryView {
                 " · Pure Rust + DirectComposition · GPL-3.0-only"
             ),
             &self.fmt_sub,
-            rect_f(STAGE_X, 492.0, 456.0, 34.0),
+            rect_f(STAGE_X, 498.0, 456.0, 34.0),
             TEXT_SUBTLE,
         );
 
@@ -2343,6 +3191,30 @@ impl LibraryView {
             quit_r,
             (CORAL_ERR.0, CORAL_ERR.1, CORAL_ERR.2, 0.98),
         );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_split_contrast_text(
+        &self,
+        text: &str,
+        fmt: &IDWriteTextFormat,
+        text_rect: D2D_RECT_F,
+        capsule: D2D_RECT_F,
+        fill_right: f32,
+        dark_ink: (f32, f32, f32, f32),
+        light_ink: (f32, f32, f32, f32),
+    ) {
+        let (filled_clip, unfilled_clip) = split_capsule_clip_rects(capsule, fill_right);
+        if let Some(clip) = filled_clip {
+            self.surface.push_axis_clip(clip);
+            self.surface.draw_text(text, fmt, text_rect, dark_ink);
+            self.surface.pop_axis_clip();
+        }
+        if let Some(clip) = unfilled_clip {
+            self.surface.push_axis_clip(clip);
+            self.surface.draw_text(text, fmt, text_rect, light_ink);
+            self.surface.pop_axis_clip();
+        }
     }
 
     fn draw_section_label(&self, text: &str, y: f32) {
@@ -2381,6 +3253,30 @@ impl LibraryView {
         on: bool,
         action: HitAction,
     ) {
+        self.draw_setting_toggle_row_colored(
+            row_top,
+            row_h,
+            title,
+            subtitle,
+            TEXT_MUTED,
+            toggle_rect,
+            on,
+            action,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_setting_toggle_row_colored(
+        &self,
+        row_top: f32,
+        row_h: f32,
+        title: &str,
+        subtitle: &str,
+        subtitle_col: (f32, f32, f32, f32),
+        toggle_rect: D2D_RECT_F,
+        on: bool,
+        action: HitAction,
+    ) {
         let s = &self.surface;
         let title_y = row_top + (row_h - 38.0) * 0.5;
         s.draw_text(
@@ -2393,7 +3289,7 @@ impl LibraryView {
             subtitle,
             &self.fmt_sub,
             rect_f(246.0, title_y + 21.0, 512.0, 17.0),
-            TEXT_MUTED,
+            subtitle_col,
         );
 
         let hovered = self.input.hover_action.as_ref() == Some(&action);
@@ -2555,12 +3451,32 @@ mod tests {
             layout.nav_rects[2].1,
             layout.nav_rects[3].1,
             layout.play_btn_rect,
+            layout.next_btn_rect,
             layout.mute_btn_rect,
             layout.close_rect,
+            layout.header_starter_btn_rect.unwrap(),
             layout.header_add_btn_rect.unwrap(),
             layout.empty_cta_rect,
+            layout.empty_starter_card_rect,
         ];
         assert_non_overlapping(&shared_and_empty);
+        assert_non_overlapping(&[
+            layout.empty_starter_rects[0].1,
+            layout.empty_starter_rects[1].1,
+            layout.empty_starter_rects[2].1,
+        ]);
+        for (_, r) in &layout.empty_starter_rects {
+            assert!(rect_contains(layout.empty_starter_card_rect, *r));
+        }
+        assert!(rect_inside_window(layout.starter_popover_rect));
+        assert_non_overlapping(&[
+            layout.starter_popover_item_rects[0].1,
+            layout.starter_popover_item_rects[1].1,
+            layout.starter_popover_item_rects[2].1,
+        ]);
+        for (_, r) in &layout.starter_popover_item_rects {
+            assert!(rect_contains(layout.starter_popover_rect, *r));
+        }
 
         // Populated: grid cards must fit inside gallery_clip_rect and never overlap each other or sidebar/header
         let (card0, rm0) = card_rects_at(0, 0.0);
@@ -2583,6 +3499,7 @@ mod tests {
             layout.nav_rects[3].1,
             layout.dock_card_rect,
             layout.close_rect,
+            layout.header_starter_btn_rect.unwrap(),
             layout.header_add_btn_rect.unwrap(),
             card0,
             card1,
@@ -2595,6 +3512,7 @@ mod tests {
     fn display_tab_bounds_and_non_overlap() {
         let layout = compute_layout(Tab::Display, true);
         assert!(layout.header_add_btn_rect.is_none());
+        assert!(layout.header_starter_btn_rect.is_none());
         assert_non_overlapping(&[
             layout.nav_rects[0].1,
             layout.nav_rects[1].1,
@@ -2603,6 +3521,7 @@ mod tests {
             layout.dock_card_rect,
             layout.close_rect,
             layout.audio_card_rect,
+            layout.playlist_card_rect,
             layout.fit_rects[0].1,
             layout.fit_rects[1].1,
             layout.fit_rects[2].1,
@@ -2611,12 +3530,29 @@ mod tests {
         assert_non_overlapping(&[
             layout.volume_capsule_rect,
             layout.display_mute_rect,
+            layout.speed_capsule_rect,
+            layout.speed_preset_rects[0].1,
+            layout.speed_preset_rects[1].1,
+            layout.speed_preset_rects[2].1,
+            layout.speed_preset_rects[3].1,
+            layout.dimmer_capsule_rect,
+            layout.dimmer_reset_rect,
+            layout.playlist_interval_rects[0].1,
+            layout.playlist_interval_rects[1].1,
+            layout.playlist_interval_rects[2].1,
+            layout.playlist_interval_rects[3].1,
+            layout.playlist_shuffle_rect,
+            layout.playlist_next_rect,
             layout.mon_all_rect,
             layout.mon_primary_rect,
             layout.mon_cycle_rect.unwrap(),
         ]);
-        assert!(rects_overlap(layout.volume_capsule_rect, layout.audio_card_rect));
-        assert!(rects_overlap(layout.mon_all_rect, layout.target_card_rect));
+        assert!(rect_contains(layout.audio_card_rect, layout.volume_capsule_rect));
+        assert!(rect_contains(layout.audio_card_rect, layout.speed_capsule_rect));
+        assert!(rect_contains(layout.audio_card_rect, layout.dimmer_capsule_rect));
+        assert!(rect_contains(layout.playlist_card_rect, layout.playlist_shuffle_rect));
+        assert!(rect_contains(layout.playlist_card_rect, layout.playlist_next_rect));
+        assert!(rect_contains(layout.target_card_rect, layout.mon_all_rect));
     }
 
     #[test]
@@ -2672,29 +3608,46 @@ mod tests {
             layout.toggle_auto_update_rect,
             layout.toggle_startup_rect,
             layout.toggle_mute_rect,
+            layout.toggle_hotkeys_rect,
             layout.open_config_rect,
             layout.quit_btn_rect,
         ]);
         assert!(rect_contains(layout.updates_card_rect, layout.update_action_rect));
         assert!(rect_contains(layout.updates_card_rect, layout.toggle_auto_update_rect));
-        assert!(layout.update_action_rect.bottom <= 216.0);
-        assert!(layout.toggle_auto_update_rect.top >= 216.0);
+        assert!(layout.update_action_rect.bottom <= 192.0);
+        assert!(layout.toggle_auto_update_rect.top >= 192.0);
         assert!(rect_contains(layout.prefs_card_rect, layout.toggle_startup_rect));
         assert!(rect_contains(layout.prefs_card_rect, layout.toggle_mute_rect));
+        assert!(rect_contains(layout.prefs_card_rect, layout.toggle_hotkeys_rect));
         assert!(rect_contains(layout.prefs_card_rect, layout.open_config_rect));
-        assert!(layout.toggle_startup_rect.bottom <= 360.0);
-        assert!(layout.toggle_mute_rect.top >= 360.0);
-        assert!(layout.toggle_mute_rect.bottom <= 414.0);
-        assert!(layout.open_config_rect.top >= 414.0);
+        assert!(layout.toggle_startup_rect.bottom <= 322.0);
+        assert!(layout.toggle_mute_rect.top >= 322.0);
+        assert!(layout.toggle_mute_rect.bottom <= 374.0);
+        assert!(layout.toggle_hotkeys_rect.top >= 374.0);
+        assert!(layout.toggle_hotkeys_rect.bottom <= 426.0);
+        assert!(layout.open_config_rect.top >= 426.0);
     }
 
     #[test]
     fn slider_math_clamps_and_maps_linearly() {
-        let cap = compute_layout(Tab::Display, false).volume_capsule_rect;
+        let disp = compute_layout(Tab::Display, false);
+        let cap = disp.volume_capsule_rect;
         assert_eq!(volume_from_x(cap.left, cap), 0.0);
         assert_eq!(volume_from_x(cap.right + 50.0, cap), 1.0);
         let mid = (cap.left + VOL_SPEAKER_ZONE_W + cap.right - 12.0) * 0.5;
         assert!((volume_from_x(mid, cap) - 0.5).abs() < 0.01);
+
+        let sp = disp.speed_capsule_rect;
+        assert_eq!(speed_from_x(sp.left - 20.0, sp), PLAYBACK_SPEED_MIN);
+        assert_eq!(speed_from_x(sp.right + 20.0, sp), PLAYBACK_SPEED_MAX);
+        let sp_mid = (sp.left + sp.right) * 0.5;
+        assert!((speed_from_x(sp_mid, sp) - 1.15).abs() <= 0.05);
+
+        let dm = disp.dimmer_capsule_rect;
+        assert_eq!(dimmer_from_x(dm.left - 20.0, dm), 0.0);
+        assert_eq!(dimmer_from_x(dm.right + 20.0, dm), DIMMER_MAX);
+        let dm_mid = (dm.left + dm.right) * 0.5;
+        assert!((dimmer_from_x(dm_mid, dm) - 0.38).abs() <= 0.02);
     }
 
     #[test]
@@ -2722,6 +3675,7 @@ mod tests {
             0.0,
             None,
             &UpdateStatus::Idle,
+            false,
         );
         let hit_b = hit_test(
             card_b.left + 20.0,
@@ -2731,6 +3685,7 @@ mod tests {
             0.0,
             None,
             &UpdateStatus::Idle,
+            false,
         );
         assert_eq!(hit_a, Some(HitAction::SelectWallpaper("a".into())));
         assert_eq!(hit_b, Some(HitAction::SelectWallpaper("b".into())));
@@ -2740,7 +3695,16 @@ mod tests {
         let rm_cx = (rm_a.left + rm_a.right) * 0.5;
         let rm_cy = (rm_a.top + rm_a.bottom) * 0.5;
         assert_eq!(
-            hit_test(rm_cx, rm_cy, &layout, &items, 0.0, None, &UpdateStatus::Idle),
+            hit_test(
+                rm_cx,
+                rm_cy,
+                &layout,
+                &items,
+                0.0,
+                None,
+                &UpdateStatus::Idle,
+                false,
+            ),
             Some(HitAction::SelectWallpaper("a".into()))
         );
         assert_eq!(
@@ -2751,7 +3715,8 @@ mod tests {
                 &items,
                 0.0,
                 Some(0),
-                &UpdateStatus::Idle
+                &UpdateStatus::Idle,
+                false,
             ),
             Some(HitAction::RemoveWallpaper("a".into()))
         );
@@ -2767,6 +3732,7 @@ mod tests {
                 0.0,
                 None,
                 &UpdateStatus::Idle,
+                false,
             ),
             hit_test(
                 layout.empty_cta_rect.left + 5.0,
@@ -2776,6 +3742,7 @@ mod tests {
                 0.0,
                 None,
                 &UpdateStatus::Idle,
+                false,
             )
         );
         let disp = compute_layout(Tab::Display, true);
@@ -2789,6 +3756,7 @@ mod tests {
                 0.0,
                 None,
                 &UpdateStatus::Idle,
+                false,
             ),
             hit_test(
                 disp.volume_capsule_rect.left + 5.0,
@@ -2798,6 +3766,7 @@ mod tests {
                 0.0,
                 None,
                 &UpdateStatus::Idle,
+                false,
             ),
             hit_test(
                 disp.display_mute_rect.left + 5.0,
@@ -2807,6 +3776,7 @@ mod tests {
                 0.0,
                 None,
                 &UpdateStatus::Idle,
+                false,
             ),
             hit_test(
                 gen_tab.toggle_mute_rect.left + 5.0,
@@ -2816,6 +3786,7 @@ mod tests {
                 0.0,
                 None,
                 &UpdateStatus::Idle,
+                false,
             ),
         ];
         for i in 0..mute_hits.len() {
@@ -2839,6 +3810,21 @@ mod tests {
                 0.0,
                 None,
                 &UpdateStatus::Idle,
+                false,
+            ),
+            None
+        );
+        let next = layout.next_btn_rect;
+        assert_eq!(
+            hit_test(
+                next.left + 10.0,
+                next.top + 10.0,
+                &layout,
+                &[],
+                0.0,
+                None,
+                &UpdateStatus::Idle,
+                false,
             ),
             None
         );
@@ -2885,7 +3871,7 @@ mod tests {
         // Idle -> GeneralCheckUpdates -> UiEvent::CheckForUpdates
         input.update_status = UpdateStatus::Idle;
         assert_eq!(
-            hit_test(ax, ay, &layout, &[], 0.0, None, &input.update_status),
+            hit_test(ax, ay, &layout, &[], 0.0, None, &input.update_status, false),
             Some(HitAction::GeneralCheckUpdates)
         );
         input.on_mouse_down(ax, ay, &mut cfg, &[]);
@@ -2897,7 +3883,7 @@ mod tests {
         // UpToDate -> SidebarUpdatePill must NOT fire; General Check still fires
         input.update_status = UpdateStatus::UpToDate;
         assert_eq!(
-            hit_test(sx, sy, &layout, &[], 0.0, None, &input.update_status),
+            hit_test(sx, sy, &layout, &[], 0.0, None, &input.update_status, false),
             None
         );
         input.on_mouse_down(sx, sy, &mut cfg, &[]);
@@ -2906,11 +3892,11 @@ mod tests {
         // Available without expected_sha256 -> neither General button nor SidebarUpdatePill fires
         input.update_status = available_unverified;
         assert_eq!(
-            hit_test(ax, ay, &layout, &[], 0.0, None, &input.update_status),
+            hit_test(ax, ay, &layout, &[], 0.0, None, &input.update_status, false),
             None
         );
         assert_eq!(
-            hit_test(sx, sy, &layout, &[], 0.0, None, &input.update_status),
+            hit_test(sx, sy, &layout, &[], 0.0, None, &input.update_status, false),
             None
         );
         input.on_mouse_down(ax, ay, &mut cfg, &[]);
@@ -2920,8 +3906,8 @@ mod tests {
 
         // Available with expected_sha256 -> GeneralInstallUpdate & SidebarUpdatePill both emit InstallUpdate
         input.update_status = available;
-        let gen_hit = hit_test(ax, ay, &layout, &[], 0.0, None, &input.update_status);
-        let side_hit = hit_test(sx, sy, &layout, &[], 0.0, None, &input.update_status);
+        let gen_hit = hit_test(ax, ay, &layout, &[], 0.0, None, &input.update_status, false);
+        let side_hit = hit_test(sx, sy, &layout, &[], 0.0, None, &input.update_status, false);
         assert_eq!(gen_hit, Some(HitAction::GeneralInstallUpdate));
         assert_eq!(side_hit, Some(HitAction::SidebarUpdatePill));
         assert_ne!(gen_hit, side_hit);
@@ -2941,18 +3927,18 @@ mod tests {
         // Downloading -> neither button fires
         input.update_status = UpdateStatus::Downloading("0.2.0".into());
         assert_eq!(
-            hit_test(ax, ay, &layout, &[], 0.0, None, &input.update_status),
+            hit_test(ax, ay, &layout, &[], 0.0, None, &input.update_status, false),
             None
         );
         assert_eq!(
-            hit_test(sx, sy, &layout, &[], 0.0, None, &input.update_status),
+            hit_test(sx, sy, &layout, &[], 0.0, None, &input.update_status, false),
             None
         );
 
         // GeneralAutoUpdateToggle flips cfg.auto_check_updates
         let initial = cfg.auto_check_updates;
         assert_eq!(
-            hit_test(tx, ty, &layout, &[], 0.0, None, &input.update_status),
+            hit_test(tx, ty, &layout, &[], 0.0, None, &input.update_status, false),
             Some(HitAction::GeneralAutoUpdateToggle)
         );
         input.on_mouse_down(tx, ty, &mut cfg, &[]);
@@ -3006,19 +3992,21 @@ mod tests {
 
     #[test]
     fn rapid_move_down_up_without_render_never_removes_wallpaper() {
-        let mut cfg = AppConfig::default();
-        cfg.library = vec![
-            WallpaperItem {
-                id: "a".into(),
-                path: "C:\\a.mp4".into(),
-                name: "Alpha".into(),
-            },
-            WallpaperItem {
-                id: "b".into(),
-                path: "C:\\b.mp4".into(),
-                name: "Beta".into(),
-            },
-        ];
+        let mut cfg = AppConfig {
+            library: vec![
+                WallpaperItem {
+                    id: "a".into(),
+                    path: "C:\\a.mp4".into(),
+                    name: "Alpha".into(),
+                },
+                WallpaperItem {
+                    id: "b".into(),
+                    path: "C:\\b.mp4".into(),
+                    name: "Beta".into(),
+                },
+            ],
+            ..AppConfig::default()
+        };
         let (_card_a, rm_a) = card_rects_at(0, 0.0);
         let rx = (rm_a.left + rm_a.right) * 0.5;
         let ry = (rm_a.top + rm_a.bottom) * 0.5;
@@ -3117,5 +4105,219 @@ mod tests {
         let (scale_std, pw_std, ph_std) = fitted_ui_scale(1.0, 1920, 1080);
         assert!((scale_std - 1.0).abs() < 0.001);
         assert_eq!((pw_std, ph_std), (BASE_W as i32, BASE_H as i32));
+    }
+
+    #[test]
+    fn starter_source_allowlist_is_strictly_https_and_wired_in_empty_and_popover() {
+        for source in StarterSource::ALL {
+            let url = source.url();
+            assert!(url.starts_with("https://"), "must be HTTPS: {url}");
+            assert!(!url.contains(' '), "must not contain spaces: {url}");
+            assert!(!url.contains('&') && !url.contains('|') && !url.contains(';'));
+        }
+        assert_eq!(StarterSource::MotionBgs.url(), "https://motionbgs.com");
+        assert_eq!(
+            StarterSource::Pexels.url(),
+            "https://www.pexels.com/search/videos/4k%20wallpaper/"
+        );
+        assert_eq!(StarterSource::Pexels.subtitle(), "Free 4K stock videos");
+        assert!(!StarterSource::Pexels.subtitle().contains("CC0"));
+        assert_eq!(
+            StarterSource::Pixabay.url(),
+            "https://pixabay.com/videos/search/4k%20wallpaper/"
+        );
+
+        let center = |r: D2D_RECT_F| ((r.left + r.right) * 0.5, (r.top + r.bottom) * 0.5);
+        let layout = compute_layout(Tab::Library, false);
+        let mut cfg = AppConfig::default();
+        let mut input = InteractionState::new(false);
+
+        // Header drag zone works normally when popover is closed, and yields HTCLIENT when open
+        assert!(is_header_drag_zone(400.0, 20.0, &layout, false));
+        assert!(!is_header_drag_zone(400.0, 20.0, &layout, true));
+        assert!(!is_header_drag_zone(
+            layout.starter_popover_rect.left + 20.0,
+            layout.starter_popover_rect.top + 2.0,
+            &layout,
+            true
+        ));
+
+        // Empty state direct card click opens StarterSource
+        let (ex, ey) = center(layout.empty_starter_rects[1].1);
+        input.on_mouse_down(ex, ey, &mut cfg, &[]);
+        assert_eq!(
+            input.on_mouse_up(ex, ey, &mut cfg, &[]),
+            Some(UiEvent::OpenStarterSource(StarterSource::Pexels))
+        );
+
+        // Header button opens popover; clicking a popover row opens source & closes popover
+        let (hx, hy) = center(layout.header_starter_btn_rect.unwrap());
+        input.on_mouse_down(hx, hy, &mut cfg, &[]);
+        assert_eq!(input.on_mouse_up(hx, hy, &mut cfg, &[]), None);
+        assert!(input.starter_menu_open);
+
+        let (px, py) = center(layout.starter_popover_item_rects[2].1);
+        input.on_mouse_down(px, py, &mut cfg, &[]);
+        assert_eq!(
+            input.on_mouse_up(px, py, &mut cfg, &[]),
+            Some(UiEvent::OpenStarterSource(StarterSource::Pixabay))
+        );
+        assert!(!input.starter_menu_open);
+
+        // Real mouse-down outside popover (on header AND over underlying empty CTA) dismisses
+        // popover without firing underlying controls
+        input.on_mouse_down(hx, hy, &mut cfg, &[]);
+        input.on_mouse_up(hx, hy, &mut cfg, &[]);
+        assert!(input.starter_menu_open);
+        assert_eq!(input.on_mouse_down(400.0, 20.0, &mut cfg, &[]), None);
+        assert_eq!(input.on_mouse_up(400.0, 20.0, &mut cfg, &[]), None);
+        assert!(!input.starter_menu_open);
+
+        input.on_mouse_down(hx, hy, &mut cfg, &[]);
+        input.on_mouse_up(hx, hy, &mut cfg, &[]);
+        assert!(input.starter_menu_open);
+        let (cx, cy) = center(layout.empty_cta_rect);
+        assert_eq!(input.on_mouse_down(cx, cy, &mut cfg, &[]), None);
+        assert_eq!(input.on_mouse_up(cx, cy, &mut cfg, &[]), None);
+        assert!(!input.starter_menu_open);
+    }
+
+    #[test]
+    fn split_capsule_clip_rects_partition_slider_for_full_contrast() {
+        let cap = compute_layout(Tab::Display, false).speed_capsule_rect;
+
+        // 0% fill: only unfilled clip exists covering full capsule
+        let (filled0, unfilled0) = split_capsule_clip_rects(cap, cap.left - 10.0);
+        assert!(filled0.is_none());
+        let u0 = unfilled0.unwrap();
+        assert_eq!((u0.left, u0.right), (cap.left, cap.right));
+
+        // Mid-label split (e.g. 1.70x): exact partition with zero overlap and zero gap
+        let split_x = cap.right - 24.0;
+        let (filled_mid, unfilled_mid) = split_capsule_clip_rects(cap, split_x);
+        let fm = filled_mid.unwrap();
+        let um = unfilled_mid.unwrap();
+        assert_eq!((fm.left, fm.right), (cap.left, split_x));
+        assert_eq!((um.left, um.right), (split_x, cap.right));
+        assert_eq!((fm.top, fm.bottom), (cap.top, cap.bottom));
+        assert_eq!((um.top, um.bottom), (cap.top, cap.bottom));
+
+        // 100% fill: only filled clip exists covering full capsule
+        let (filled1, unfilled1) = split_capsule_clip_rects(cap, cap.right + 10.0);
+        assert!(unfilled1.is_none());
+        let f1 = filled1.unwrap();
+        assert_eq!((f1.left, f1.right), (cap.left, cap.right));
+    }
+
+    #[test]
+    fn interrupted_slider_drags_emit_committed_save_event() {
+        let center = |r: D2D_RECT_F| ((r.left + r.right) * 0.5, (r.top + r.bottom) * 0.5);
+        let disp = compute_layout(Tab::Display, false);
+        let mut cfg = AppConfig::default();
+        let mut input = InteractionState::new(false);
+        input.switch_tab(Tab::Display);
+
+        // Capture loss mid-volume-drag commits volume
+        let (vx, vy) = (disp.volume_capsule_rect.left + 120.0, (disp.volume_capsule_rect.top + disp.volume_capsule_rect.bottom) * 0.5);
+        assert!(matches!(input.on_mouse_down(vx, vy, &mut cfg, &[]), Some(UiEvent::VolumeChanged(_))));
+        assert_eq!(input.cancel_capture(), Some(UiEvent::VolumeCommitted));
+        assert_eq!(input.cancel_capture(), None);
+
+        // Keyboard tab switch mid-speed-drag commits speed
+        let (sx, sy) = center(disp.speed_capsule_rect);
+        assert!(matches!(input.on_mouse_down(sx, sy, &mut cfg, &[]), Some(UiEvent::PlaybackSpeedChanged(_))));
+        assert_eq!(input.switch_tab(Tab::Library), Some(UiEvent::PlaybackSpeedCommitted));
+
+        // Capture loss mid-dimmer-drag commits dimmer
+        input.switch_tab(Tab::Display);
+        let (dx, dy) = center(disp.dimmer_capsule_rect);
+        assert!(matches!(input.on_mouse_down(dx, dy, &mut cfg, &[]), Some(UiEvent::DimmerChanged(_))));
+        assert_eq!(input.cancel_capture(), Some(UiEvent::DimmerCommitted));
+    }
+
+    #[test]
+    fn phase1_display_and_general_controls_emit_expected_events() {
+        let center = |r: D2D_RECT_F| ((r.left + r.right) * 0.5, (r.top + r.bottom) * 0.5);
+        let disp = compute_layout(Tab::Display, false);
+        let mut cfg = AppConfig::default();
+        let mut input = InteractionState::new(false);
+        input.switch_tab(Tab::Display);
+
+        // Speed preset 1.5x
+        let (sx, sy) = center(disp.speed_preset_rects[2].1);
+        input.on_mouse_down(sx, sy, &mut cfg, &[]);
+        assert_eq!(
+            input.on_mouse_up(sx, sy, &mut cfg, &[]),
+            Some(UiEvent::PlaybackSpeedCommitted)
+        );
+        assert!((cfg.playback_speed - 1.5).abs() < 0.001);
+
+        // Dimmer slider drag + reset
+        let (dx, dy) = center(disp.dimmer_capsule_rect);
+        let drag_ev = input.on_mouse_down(dx, dy, &mut cfg, &[]);
+        assert!(matches!(drag_ev, Some(UiEvent::DimmerChanged(v)) if v > 0.0));
+        assert_eq!(
+            input.on_mouse_up(dx, dy, &mut cfg, &[]),
+            Some(UiEvent::DimmerCommitted)
+        );
+        let (rx, ry) = center(disp.dimmer_reset_rect);
+        input.on_mouse_down(rx, ry, &mut cfg, &[]);
+        assert_eq!(
+            input.on_mouse_up(rx, ry, &mut cfg, &[]),
+            Some(UiEvent::DimmerCommitted)
+        );
+        assert_eq!(cfg.dimmer, 0.0);
+
+        // Playlist interval 30m + shuffle toggle
+        let (ix, iy) = center(disp.playlist_interval_rects[2].1);
+        input.on_mouse_down(ix, iy, &mut cfg, &[]);
+        assert_eq!(
+            input.on_mouse_up(ix, iy, &mut cfg, &[]),
+            Some(UiEvent::PlaylistSettingsChanged)
+        );
+        assert_eq!(cfg.playlist_interval_mins, 30);
+
+        let (shx, shy) = center(disp.playlist_shuffle_rect);
+        input.on_mouse_down(shx, shy, &mut cfg, &[]);
+        assert_eq!(
+            input.on_mouse_up(shx, shy, &mut cfg, &[]),
+            Some(UiEvent::PlaylistSettingsChanged)
+        );
+        assert!(cfg.playlist_shuffle);
+
+        // Next Wallpaper disabled with <2 items, enabled with >=2 items
+        let (nx, ny) = center(disp.playlist_next_rect);
+        input.on_mouse_down(nx, ny, &mut cfg, &[]);
+        assert_eq!(input.on_mouse_up(nx, ny, &mut cfg, &[]), None);
+
+        cfg.library = vec![
+            WallpaperItem {
+                id: "1".into(),
+                name: "One".into(),
+                path: r"C:\1.mp4".into(),
+            },
+            WallpaperItem {
+                id: "2".into(),
+                name: "Two".into(),
+                path: r"C:\2.mp4".into(),
+            },
+        ];
+        input.on_mouse_down(nx, ny, &mut cfg, &[]);
+        assert_eq!(
+            input.on_mouse_up(nx, ny, &mut cfg, &[]),
+            Some(UiEvent::NextWallpaperRequested)
+        );
+
+        // General tab Global Hotkeys toggle
+        let gen_tab = compute_layout(Tab::General, false);
+        input.switch_tab(Tab::General);
+        let (gx, gy) = center(gen_tab.toggle_hotkeys_rect);
+        assert!(cfg.global_hotkeys);
+        input.on_mouse_down(gx, gy, &mut cfg, &[]);
+        assert_eq!(
+            input.on_mouse_up(gx, gy, &mut cfg, &[]),
+            Some(UiEvent::GlobalHotkeysToggled(false))
+        );
+        assert!(!cfg.global_hotkeys);
     }
 }

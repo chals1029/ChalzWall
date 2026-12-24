@@ -40,7 +40,7 @@ export function FooterCta() {
             </a>
 
             <p className="mt-3.5 text-xs text-zinc-500">
-              {BINARY_STATS.exeSizeLabel} · {BINARY_STATS.license} Unsigned Beta —{' '}
+              {BINARY_STATS.exeSizeLabel} · {BINARY_STATS.license} Unsigned Release —{' '}
               <a
                 href={BINARY_STATS.releaseHref}
                 target="_blank"

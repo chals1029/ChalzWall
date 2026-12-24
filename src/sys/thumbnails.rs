@@ -257,8 +257,8 @@ fn read_bitmap(bitmap: HBITMAP) -> Option<RawThumb> {
         }
     }
     // GDI can return an unused zero alpha byte for opaque Shell bitmaps.
-    if bgra.chunks_exact(4).all(|pixel| pixel[3] == 0) {
-        for pixel in bgra.chunks_exact_mut(4) {
+    if bgra.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0) {
+        for pixel in bgra.as_chunks_mut::<4>().0 {
             pixel[3] = 255;
         }
     }

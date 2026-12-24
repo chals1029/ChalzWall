@@ -34,7 +34,8 @@ use windows::Win32::UI::HiDpi::{
     MDT_EFFECTIVE_DPI,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    EnableWindow, ReleaseCapture, SetCapture, VK_ESCAPE,
+    EnableWindow, RegisterHotKey, ReleaseCapture, SetCapture, UnregisterHotKey, HOT_KEY_MODIFIERS,
+    MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_ESCAPE,
 };
 use windows::Win32::UI::Shell::{
     DragAcceptFiles, DragFinish, DragQueryFileW, ShellExecuteW, HDROP,
@@ -46,14 +47,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage,
     CREATESTRUCTW, CW_USEDEFAULT, GWLP_USERDATA, HICON, HTCAPTION, HTCLIENT, HWND_BROADCAST,
     ICON_BIG, ICON_SMALL, IDC_ARROW, MSG, PM_REMOVE, QS_ALLINPUT, SM_CXSCREEN, SM_CYSCREEN,
-    SWP_NOACTIVATE, SWP_NOZORDER, SW_SHOW, SW_SHOWNORMAL, WM_APP, WM_CAPTURECHANGED, WM_CLOSE,
-    WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DROPFILES, WM_KEYDOWN, WM_LBUTTONDBLCLK,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCHITTEST, WM_QUIT,
-    WM_RBUTTONUP, WM_SETICON, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_EX_APPWINDOW,
-    WS_EX_NOREDIRECTIONBITMAP, WS_POPUP,
+    SWP_NOACTIVATE, SWP_NOZORDER, SW_SHOW, SW_SHOWNORMAL, WM_APP, WM_CANCELMODE, WM_CAPTURECHANGED,
+    WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DROPFILES, WM_HOTKEY, WM_KEYDOWN,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE,
+    WM_NCHITTEST, WM_QUIT, WM_RBUTTONUP, WM_SETICON, WM_WTSSESSION_CHANGE, WNDCLASSW,
+    WS_EX_APPWINDOW, WS_EX_NOREDIRECTIONBITMAP, WS_POPUP,
 };
 
-use crate::config::AppConfig;
+use crate::config::{AppConfig, HotkeyState, PlaylistErrorRecovery, PlaylistTimer};
 use crate::desktop::{enumerate_monitors, target_rect_for, DesktopHost, MonitorInfo};
 use crate::gfx::dcomp::{apply_dwm_acrylic, GfxContext};
 use crate::media::{PauseReason, PlaybackState, VideoPlayer};
@@ -65,7 +66,7 @@ use crate::sys::thumbnails::{
 use crate::sys::tray::{create_app_icon, TrayCommand, TrayIcon, UpdateTrayState, WM_TRAY_CALLBACK};
 use crate::sys::updater::{self, InstallableUpdate, StagedUpdate, UpdateStatus};
 use crate::ui::library::{
-    compute_layout, fitted_ui_scale, is_header_drag_zone, LibraryView, Tab, UiEvent,
+    compute_layout, fitted_ui_scale, is_header_drag_zone, LibraryView, StarterSource, Tab, UiEvent,
 };
 
 const WM_APP_BROWSE_DONE: u32 = WM_APP + 1;
@@ -74,6 +75,26 @@ const FIRST_UPDATE_CHECK: Duration = Duration::from_secs(5);
 const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 const WTS_SESSION_LOCK: usize = 0x7;
 const WTS_SESSION_UNLOCK: usize = 0x8;
+
+const HOTKEY_ID_TOGGLE_PAUSE: i32 = 1;
+const HOTKEY_ID_NEXT_WALLPAPER: i32 = 2;
+// Ctrl+Shift+Alt avoids colliding with AltGr layouts and ChalzDock's Ctrl+Alt+P picker.
+const HOTKEY_MODIFIERS: HOT_KEY_MODIFIERS =
+    HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_SHIFT.0 | MOD_ALT.0 | MOD_NOREPEAT.0);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HotkeyAction {
+    TogglePause,
+    NextWallpaper,
+}
+
+fn hotkey_action_from_id(id: i32) -> Option<HotkeyAction> {
+    match id {
+        HOTKEY_ID_TOGGLE_PAUSE => Some(HotkeyAction::TogglePause),
+        HOTKEY_ID_NEXT_WALLPAPER => Some(HotkeyAction::NextWallpaper),
+        _ => None,
+    }
+}
 
 struct ComGuard(bool);
 
@@ -107,6 +128,7 @@ enum UpdateResult {
 enum AppEvent {
     OpenLibrary,
     ShowTrayMenu,
+    GlobalHotkey(HotkeyAction),
     SessionLock(bool),
     DisplayChange,
     BrowseDone,
@@ -116,6 +138,7 @@ enum AppEvent {
     UiMouseUp(f32, f32),
     UiCaptureChanged,
     UiWheel(i16),
+    UiEscape,
     UiCloseRequested,
     UiSwitchTab(Tab),
     DropFiles(Vec<PathBuf>),
@@ -133,6 +156,7 @@ struct WndBridge {
     ui_scale_bits: AtomicU32,
     tab: AtomicU8,
     multi_monitor: AtomicBool,
+    starter_menu_open: AtomicBool,
     queue: Mutex<VecDeque<AppEvent>>,
 }
 
@@ -143,8 +167,17 @@ impl WndBridge {
             ui_scale_bits: AtomicU32::new(1.0_f32.to_bits()),
             tab: AtomicU8::new(0),
             multi_monitor: AtomicBool::new(multi_monitor),
+            starter_menu_open: AtomicBool::new(false),
             queue: Mutex::new(VecDeque::new()),
         })
+    }
+
+    fn set_starter_menu_open(&self, open: bool) {
+        self.starter_menu_open.store(open, Ordering::Relaxed);
+    }
+
+    fn starter_menu_open(&self) -> bool {
+        self.starter_menu_open.load(Ordering::Relaxed)
     }
 
     fn push(&self, ev: AppEvent) {
@@ -236,6 +269,12 @@ struct AppState {
     update_status: UpdateStatus,
     available_update: Option<InstallableUpdate>,
     next_auto_check: Instant,
+    playlist_timer: PlaylistTimer,
+    error_recovery: PlaylistErrorRecovery,
+    last_applied_active_id: Option<String>,
+    last_playlist_interval_mins: u32,
+    last_library_len: usize,
+    hotkey_state: HotkeyState,
     ui_recovery_attempted: bool,
     quit_requested: bool,
 }
@@ -384,6 +423,7 @@ impl AppState {
         match LibraryView::new(gfx, hwnd, ui_scale, startup, ram_mb) {
             Ok(view) => {
                 self.bridge.set_tab(view.tab());
+                self.bridge.set_starter_menu_open(view.starter_menu_open());
                 apply_dwm_acrylic(hwnd, false);
                 let icon_big = create_app_icon(64).ok();
                 let icon_small = create_app_icon(32).ok();
@@ -428,6 +468,7 @@ impl AppState {
 
     fn close_ui(&mut self) {
         let had_ui = self.ui.is_some();
+        self.bridge.set_starter_menu_open(false);
         if let Some(mut ui) = self.ui.take() {
             self.browse_gen = self.browse_gen.wrapping_add(1);
             self.browse_owner_raw = None;
@@ -522,15 +563,19 @@ impl AppState {
         let Some(id) = self.cfg.add_video(&path) else {
             return;
         };
+        self.last_library_len = self.cfg.library.len();
+        self.error_recovery.clear();
         if activate || self.cfg.active_id.is_none() {
             self.cfg.active_id = Some(id);
-            self.apply_active_wallpaper();
+            self.apply_active_wallpaper(true);
         }
         self.cfg.save();
         self.dirty = true;
     }
 
-    fn apply_active_wallpaper(&mut self) {
+    fn apply_active_wallpaper(&mut self, force_reset_timer: bool) {
+        let active_changed = self.cfg.active_id != self.last_applied_active_id;
+        self.last_applied_active_id = self.cfg.active_id.clone();
         let active_path = self.cfg.active_item().map(|w| w.path.clone());
 
         match active_path {
@@ -543,6 +588,8 @@ impl AppState {
                     self.cfg.fit_mode,
                     self.cfg.volume,
                     self.cfg.muted,
+                    self.cfg.playback_speed,
+                    self.cfg.dimmer,
                 );
                 if self.cfg.paused_manual || self.auto_pause_reason.is_some() || self.session_locked
                 {
@@ -555,6 +602,105 @@ impl AppState {
                 self.player.stop();
             }
         }
+        let actively_playing = self.current_playback_state() == PlaybackState::Playing;
+        if force_reset_timer || active_changed {
+            self.playlist_timer.reset(Instant::now(), actively_playing);
+        } else {
+            self.playlist_timer
+                .sync_playing(Instant::now(), actively_playing);
+        }
+    }
+
+    fn sync_playlist_timer(&mut self) {
+        let actively_playing = self.current_playback_state() == PlaybackState::Playing;
+        self.playlist_timer
+            .sync_playing(Instant::now(), actively_playing);
+    }
+
+    fn advance_next_wallpaper(&mut self, manual: bool) {
+        if manual {
+            self.error_recovery.clear();
+        }
+        if let Some(next_id) = self
+            .cfg
+            .next_wallpaper_id_excluding(self.error_recovery.failed_ids())
+        {
+            self.cfg.active_id = Some(next_id);
+            self.apply_active_wallpaper(true);
+            self.cfg.save();
+            self.update_tray_tooltip();
+            self.dirty = true;
+        } else if !manual && self.player.last_error().is_some() {
+            // Every eligible item has failed (or none remain): halt retries with zero spin.
+            self.error_recovery.mark_exhausted();
+        } else {
+            let actively_playing = self.current_playback_state() == PlaybackState::Playing;
+            self.playlist_timer.reset(Instant::now(), actively_playing);
+        }
+    }
+
+    fn unregister_hotkeys(&mut self) {
+        unsafe {
+            if self.hotkey_state.pause_registered {
+                let _ = UnregisterHotKey(self.tray_hwnd, HOTKEY_ID_TOGGLE_PAUSE);
+            }
+            if self.hotkey_state.next_registered {
+                let _ = UnregisterHotKey(self.tray_hwnd, HOTKEY_ID_NEXT_WALLPAPER);
+            }
+        }
+        self.hotkey_state.pause_registered = false;
+        self.hotkey_state.next_registered = false;
+    }
+
+    fn sync_hotkeys(&mut self) {
+        self.unregister_hotkeys();
+        self.hotkey_state.enabled = self.cfg.global_hotkeys;
+        if !self.cfg.global_hotkeys {
+            return;
+        }
+        unsafe {
+            self.hotkey_state.pause_registered = RegisterHotKey(
+                self.tray_hwnd,
+                HOTKEY_ID_TOGGLE_PAUSE,
+                HOTKEY_MODIFIERS,
+                u32::from(b'P'),
+            )
+            .is_ok();
+            self.hotkey_state.next_registered = RegisterHotKey(
+                self.tray_hwnd,
+                HOTKEY_ID_NEXT_WALLPAPER,
+                HOTKEY_MODIFIERS,
+                u32::from(b'N'),
+            )
+            .is_ok();
+        }
+    }
+
+    fn open_starter_source(&self, source: StarterSource) {
+        let wide: Vec<u16> = source
+            .url()
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let owner = self.ui.as_ref().map(|u| u.hwnd).unwrap_or(self.tray_hwnd);
+        unsafe {
+            let _ = ShellExecuteW(
+                owner,
+                w!("open"),
+                PCWSTR(wide.as_ptr()),
+                None,
+                None,
+                SW_SHOWNORMAL,
+            );
+        }
+    }
+
+    fn toggle_manual_pause(&mut self) {
+        self.cfg.paused_manual = !self.cfg.paused_manual;
+        self.sync_playback_pause();
+        self.cfg.save();
+        self.update_tray_tooltip();
+        self.dirty = true;
     }
 
     fn handle_tray_command(&mut self, cmd: TrayCommand) {
@@ -568,13 +714,8 @@ impl AppState {
                 self.open_or_focus_ui();
                 self.start_browse_video();
             }
-            TrayCommand::TogglePause => {
-                self.cfg.paused_manual = !self.cfg.paused_manual;
-                self.sync_playback_pause();
-                self.cfg.save();
-                self.update_tray_tooltip();
-                self.dirty = true;
-            }
+            TrayCommand::NextWallpaper => self.advance_next_wallpaper(true),
+            TrayCommand::TogglePause => self.toggle_manual_pause(),
             TrayCommand::ToggleMute => {
                 self.cfg.muted = !self.cfg.muted;
                 self.player.set_volume(self.cfg.volume, self.cfg.muted);
@@ -606,6 +747,7 @@ impl AppState {
         } else if self.cfg.active_id.is_some() {
             self.player.play();
         }
+        self.sync_playlist_timer();
     }
 
     fn handle_ui_event(&mut self, ev: UiEvent) {
@@ -614,17 +756,33 @@ impl AppState {
             UiEvent::AddVideoRequested => self.start_browse_video(),
             UiEvent::ConfigChanged => {
                 self.apply_monitor_rect();
-                self.apply_active_wallpaper();
+                let active_changed = self.cfg.active_id != self.last_applied_active_id;
+                let library_changed = self.cfg.library.len() != self.last_library_len;
+                self.last_library_len = self.cfg.library.len();
+                if active_changed || library_changed {
+                    self.error_recovery.clear();
+                }
+                let retry_errored_active =
+                    self.cfg.active_id.is_some() && self.player.last_error().is_some();
+                let unload_cleared = self.cfg.active_id.is_none() && self.player.is_loaded();
+                if active_changed || retry_errored_active || unload_cleared {
+                    self.apply_active_wallpaper(true);
+                }
                 self.cfg.save();
                 self.dirty = true;
             }
-            UiEvent::TogglePauseRequested => {
-                self.cfg.paused_manual = !self.cfg.paused_manual;
-                self.sync_playback_pause();
+            UiEvent::NextWallpaperRequested => self.advance_next_wallpaper(true),
+            UiEvent::PlaylistSettingsChanged => {
+                if self.cfg.playlist_interval_mins != self.last_playlist_interval_mins {
+                    self.last_playlist_interval_mins = self.cfg.playlist_interval_mins;
+                    self.error_recovery.clear();
+                    let actively_playing = self.current_playback_state() == PlaybackState::Playing;
+                    self.playlist_timer.reset(Instant::now(), actively_playing);
+                }
                 self.cfg.save();
-                self.update_tray_tooltip();
                 self.dirty = true;
             }
+            UiEvent::TogglePauseRequested => self.toggle_manual_pause(),
             UiEvent::ToggleMuteRequested => {
                 self.cfg.muted = !self.cfg.muted;
                 self.player.set_volume(self.cfg.volume, self.cfg.muted);
@@ -639,10 +797,35 @@ impl AppState {
                 self.cfg.save();
                 self.dirty = true;
             }
+            UiEvent::PlaybackSpeedChanged(rate) => {
+                self.player.set_playback_speed(rate);
+                self.dirty = true;
+            }
+            UiEvent::PlaybackSpeedCommitted => {
+                self.player.set_playback_speed(self.cfg.playback_speed);
+                self.cfg.save();
+                self.dirty = true;
+            }
+            UiEvent::DimmerChanged(dimmer) => {
+                self.player.set_dimmer(dimmer);
+                self.dirty = true;
+            }
+            UiEvent::DimmerCommitted => {
+                self.player.set_dimmer(self.cfg.dimmer);
+                self.cfg.save();
+                self.dirty = true;
+            }
             UiEvent::StartupToggled(enabled) => {
                 let _ = set_startup_enabled(enabled);
                 self.dirty = true;
             }
+            UiEvent::GlobalHotkeysToggled(enabled) => {
+                self.cfg.global_hotkeys = enabled;
+                self.sync_hotkeys();
+                self.cfg.save();
+                self.dirty = true;
+            }
+            UiEvent::OpenStarterSource(source) => self.open_starter_source(source),
             UiEvent::CheckForUpdates => self.check_for_updates(false),
             UiEvent::InstallUpdate => self.install_update(),
             UiEvent::ToggleAutoCheckUpdates(enabled) => {
@@ -692,6 +875,7 @@ impl AppState {
                 let paused = self.cfg.paused_manual || self.auto_pause_reason.is_some();
                 let muted = self.cfg.muted;
                 let startup = is_startup_enabled();
+                let can_next = self.cfg.library.len() >= 2;
                 let update = match self.update_status {
                     UpdateStatus::Checking => UpdateTrayState::Busy(w!("Checking for Updates...")),
                     UpdateStatus::Downloading(_) | UpdateStatus::Installing(_) => {
@@ -704,10 +888,25 @@ impl AppState {
                             UpdateTrayState::Available(&update.release().version)
                         }),
                 };
-                if let Some(cmd) = self.tray.show_context_menu(paused, muted, startup, update) {
+                if let Some(cmd) =
+                    self.tray
+                        .show_context_menu(paused, muted, startup, can_next, update)
+                {
                     self.handle_tray_command(cmd);
                 }
             }
+            AppEvent::GlobalHotkey(action) => match action {
+                HotkeyAction::TogglePause => {
+                    if !self.cfg.library.is_empty() {
+                        self.toggle_manual_pause();
+                    }
+                }
+                HotkeyAction::NextWallpaper => {
+                    if self.cfg.library.len() >= 2 {
+                        self.advance_next_wallpaper(true);
+                    }
+                }
+            },
             AppEvent::SessionLock(locked) => {
                 self.session_locked = locked;
                 self.sync_playback_pause();
@@ -729,6 +928,8 @@ impl AppState {
             AppEvent::UiMouseDown(px, py) => {
                 if let Some(ui) = &mut self.ui {
                     let ev = ui.view.on_mouse_down(px, py, &mut self.cfg, &self.monitors);
+                    self.bridge
+                        .set_starter_menu_open(ui.view.starter_menu_open());
                     self.dirty = true;
                     if let Some(ev) = ev {
                         self.handle_ui_event(ev);
@@ -739,6 +940,8 @@ impl AppState {
                 if let Some(ui) = &mut self.ui {
                     let ev = ui.view.on_mouse_up(px, py, &mut self.cfg, &self.monitors);
                     self.bridge.set_tab(ui.view.tab());
+                    self.bridge
+                        .set_starter_menu_open(ui.view.starter_menu_open());
                     self.dirty = true;
                     if let Some(ev) = ev {
                         self.handle_ui_event(ev);
@@ -747,8 +950,11 @@ impl AppState {
             }
             AppEvent::UiCaptureChanged => {
                 if let Some(ui) = &mut self.ui {
-                    ui.view.cancel_capture();
+                    let ev = ui.view.cancel_capture();
                     self.dirty = true;
+                    if let Some(ev) = ev {
+                        self.handle_ui_event(ev);
+                    }
                 }
             }
             AppEvent::UiWheel(delta) => {
@@ -757,12 +963,27 @@ impl AppState {
                     self.dirty = true;
                 }
             }
+            AppEvent::UiEscape => {
+                if let Some(ui) = &mut self.ui {
+                    if ui.view.dismiss_popover() {
+                        self.bridge.set_starter_menu_open(false);
+                        self.dirty = true;
+                        return;
+                    }
+                }
+                self.close_ui();
+            }
             AppEvent::UiCloseRequested => self.close_ui(),
             AppEvent::UiSwitchTab(tab) => {
                 if let Some(ui) = &mut self.ui {
-                    ui.view.switch_tab(tab, &self.cfg.library);
+                    let ev = ui.view.switch_tab(tab, &self.cfg.library);
                     self.bridge.set_tab(tab);
+                    self.bridge
+                        .set_starter_menu_open(ui.view.starter_menu_open());
                     self.dirty = true;
+                    if let Some(ev) = ev {
+                        self.handle_ui_event(ev);
+                    }
                 }
             }
             AppEvent::DropFiles(paths) => {
@@ -953,6 +1174,8 @@ fn main() {
     let (browse_tx, browse_rx) = mpsc::channel();
     let (update_tx, update_rx) = mpsc::channel();
     let first_run_empty = cfg.library.is_empty();
+    let initial_interval = cfg.playlist_interval_mins;
+    let initial_library_len = cfg.library.len();
 
     let mut state = AppState {
         tray_hwnd,
@@ -980,11 +1203,18 @@ fn main() {
         update_status: UpdateStatus::Idle,
         available_update: None,
         next_auto_check: Instant::now() + FIRST_UPDATE_CHECK,
+        playlist_timer: PlaylistTimer::new(),
+        error_recovery: PlaylistErrorRecovery::new(),
+        last_applied_active_id: None,
+        last_playlist_interval_mins: initial_interval,
+        last_library_len: initial_library_len,
+        hotkey_state: HotkeyState::default(),
         ui_recovery_attempted: false,
         quit_requested: false,
     };
 
-    state.apply_active_wallpaper();
+    state.sync_hotkeys();
+    state.apply_active_wallpaper(true);
     state.update_tray_tooltip();
     updater::signal_update_ready();
     if first_run_empty {
@@ -1024,6 +1254,7 @@ fn main() {
         }
 
         if state.player.tick_media() {
+            state.sync_playlist_timer();
             state.update_tray_tooltip();
             state.dirty = true;
         }
@@ -1044,6 +1275,34 @@ fn main() {
                 state.update_tray_tooltip();
                 state.dirty = true;
             }
+        }
+
+        let now = Instant::now();
+        state.sync_playlist_timer();
+        if state.current_playback_state() == PlaybackState::Playing
+            && state
+                .playlist_timer
+                .is_due(now, state.cfg.playlist_interval_mins)
+        {
+            state.advance_next_wallpaper(false);
+        }
+
+        // Bounded error recovery: when playlist rotation is active and not manually/auto paused,
+        // skip unplayable or missing items instead of stalling rotation permanently.
+        let can_rotate_on_error = state.cfg.playlist_interval_mins > 0
+            && !state.cfg.paused_manual
+            && !state.session_locked
+            && state.auto_pause_reason.is_none();
+        let has_error = state.player.last_error().is_some()
+            || (state.cfg.active_item().is_none() && !state.cfg.library.is_empty());
+        state.error_recovery.sync_error_state(
+            now,
+            state.cfg.active_id.as_deref(),
+            has_error,
+            can_rotate_on_error,
+        );
+        if state.error_recovery.take_due_retry(now) {
+            state.advance_next_wallpaper(false);
         }
 
         let thumb_ver = state.thumbs.version();
@@ -1074,6 +1333,7 @@ fn main() {
                     playback,
                     &state.thumbs,
                     &state.update_status,
+                    state.hotkey_state,
                 ) {
                     Ok(()) => {
                         state.dirty = false;
@@ -1093,8 +1353,11 @@ fn main() {
                 state.ui_recovery_attempted = true;
                 state.open_or_focus_ui();
                 if let Some(ui) = &mut state.ui {
-                    ui.view.switch_tab(prev_tab, &state.cfg.library);
+                    let _ = ui.view.switch_tab(prev_tab, &state.cfg.library);
                     state.bridge.set_tab(prev_tab);
+                    state
+                        .bridge
+                        .set_starter_menu_open(ui.view.starter_menu_open());
                     state.dirty = true;
                 }
             } else {
@@ -1112,7 +1375,8 @@ fn main() {
         }
     }
 
-    // Clean shutdown: drop TrayIcon (NIM_DELETE) before DestroyWindow(tray_hwnd)
+    // Clean shutdown: unregister hotkeys & drop TrayIcon (NIM_DELETE) before DestroyWindow(tray_hwnd)
+    state.unregister_hotkeys();
     state.close_ui();
     state.player.stop();
     unsafe {
@@ -1279,6 +1543,12 @@ unsafe extern "system" fn tray_wnd_proc(
                 bridge.push(AppEvent::DisplayChange);
                 return LRESULT(0);
             }
+            WM_HOTKEY => {
+                if let Some(action) = hotkey_action_from_id(wparam.0 as i32) {
+                    bridge.push(AppEvent::GlobalHotkey(action));
+                }
+                return LRESULT(0);
+            }
             WM_APP_BROWSE_DONE => {
                 bridge.push(AppEvent::BrowseDone);
                 return LRESULT(0);
@@ -1326,7 +1596,7 @@ unsafe extern "system" fn library_wnd_proc(
                 bridge.get_tab(),
                 bridge.multi_monitor.load(Ordering::Relaxed),
             );
-            if is_header_drag_zone(px, py, &layout) {
+            if is_header_drag_zone(px, py, &layout, bridge.starter_menu_open()) {
                 return LRESULT(HTCAPTION as isize);
             }
             return LRESULT(HTCLIENT as isize);
@@ -1348,7 +1618,7 @@ unsafe extern "system" fn library_wnd_proc(
             let _ = ReleaseCapture();
             return LRESULT(0);
         }
-        WM_CAPTURECHANGED => {
+        WM_CAPTURECHANGED | WM_CANCELMODE => {
             bridge.push(AppEvent::UiCaptureChanged);
             return LRESULT(0);
         }
@@ -1360,7 +1630,7 @@ unsafe extern "system" fn library_wnd_proc(
         WM_KEYDOWN => {
             let vk = wparam.0 as u16;
             if vk == VK_ESCAPE.0 {
-                bridge.push(AppEvent::UiCloseRequested);
+                bridge.push(AppEvent::UiEscape);
                 return LRESULT(0);
             }
             let switched = match vk {
@@ -1458,4 +1728,70 @@ fn lp_to_logical(lparam: LPARAM, dpi_scale: f32) -> (f32, f32) {
 #[allow(dead_code)]
 fn _unused_pcwstr(_: PCWSTR, _: i32) -> i32 {
     CW_USEDEFAULT
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hotkey_ids_map_to_expected_actions_and_reject_unknown() {
+        assert_ne!(HOTKEY_ID_TOGGLE_PAUSE, HOTKEY_ID_NEXT_WALLPAPER);
+        assert!(HOTKEY_MODIFIERS.contains(MOD_CONTROL));
+        assert!(HOTKEY_MODIFIERS.contains(MOD_SHIFT));
+        assert!(HOTKEY_MODIFIERS.contains(MOD_ALT));
+        assert!(HOTKEY_MODIFIERS.contains(MOD_NOREPEAT));
+        assert_eq!(
+            hotkey_action_from_id(HOTKEY_ID_TOGGLE_PAUSE),
+            Some(HotkeyAction::TogglePause)
+        );
+        assert_eq!(
+            hotkey_action_from_id(HOTKEY_ID_NEXT_WALLPAPER),
+            Some(HotkeyAction::NextWallpaper)
+        );
+        assert_eq!(hotkey_action_from_id(0), None);
+        assert_eq!(hotkey_action_from_id(99), None);
+    }
+
+    #[test]
+    fn hotkey_state_summary_reports_disabled_active_and_conflict_states() {
+        let disabled = HotkeyState {
+            enabled: false,
+            pause_registered: false,
+            next_registered: false,
+        };
+        assert!(!disabled.summary().1);
+
+        let all_ok = HotkeyState {
+            enabled: true,
+            pause_registered: true,
+            next_registered: true,
+        };
+        assert!(!all_ok.summary().1);
+        assert!(all_ok.summary().0.contains("Ctrl+Shift+Alt+P"));
+        assert!(all_ok.summary().0.contains("Ctrl+Shift+Alt+N"));
+
+        let pause_conflict = HotkeyState {
+            enabled: true,
+            pause_registered: false,
+            next_registered: true,
+        };
+        assert!(pause_conflict.summary().1);
+        assert!(pause_conflict.summary().0.contains("Ctrl+Shift+Alt+P"));
+
+        let next_conflict = HotkeyState {
+            enabled: true,
+            pause_registered: true,
+            next_registered: false,
+        };
+        assert!(next_conflict.summary().1);
+        assert!(next_conflict.summary().0.contains("Ctrl+Shift+Alt+N"));
+
+        let both_conflict = HotkeyState {
+            enabled: true,
+            pause_registered: false,
+            next_registered: false,
+        };
+        assert!(both_conflict.summary().1);
+    }
 }

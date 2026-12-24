@@ -58,17 +58,17 @@ export const WALLPAPER_SCENES: readonly WallpaperScene[] = [
 ] as const;
 
 export const BINARY_STATS = {
-  version: 'v0.1.1-beta',
-  exeBytes: 876_544,
-  exeSizeLabel: '856 KB',
-  exeSizeMbLabel: '0.84 MB',
-  sha256: '1B94CE9E71E1DC0ACFCC9BA0A92E9B4786B95216BF9A0FC8127A8D0C90771330',
+  version: 'v0.2.0',
+  exeBytes: 908_800,
+  exeSizeLabel: '888 KB',
+  exeSizeMbLabel: '0.87 MB',
+  sha256: '4AD7661326FC4E7660AE7E6286251A52DC0CF8E72225C4D2EA2182D4C66E2336',
   downloadHref: '/ChalzWall.exe',
   downloadFilename: 'ChalzWall.exe',
   closedUiRam: '0 MB',
   license: 'GPL-3.0-only',
   repoHref: 'https://github.com/chals1029/ChalzWall',
-  releaseHref: 'https://github.com/chals1029/ChalzWall/releases/tag/v0.1.1-beta',
+  releaseHref: 'https://github.com/chals1029/ChalzWall/releases/tag/v0.2.0',
   licenseHref: 'https://github.com/chals1029/ChalzWall/blob/main/LICENSE',
   chalzDockHref: 'https://chalzdock.vercel.app',
 } as const;
@@ -98,9 +98,9 @@ export const VERIFIED_STATE_LANES: readonly VerifiedStateLane[] = [
   {
     id: 'portable-exe',
     label: 'Single Portable Binary',
-    tag: 'Measured v0.1.1-beta',
-    valueLabel: '856 KB (0.84 MB)',
-    detailNote: '0.84 MB vs ~100–150 MB 4K GPU decode buffers (~0.6–0.8%)',
+    tag: 'Measured v0.2.0',
+    valueLabel: '888 KB (0.87 MB)',
+    detailNote: '0.87 MB vs ~100–150 MB 4K GPU decode buffers (~0.6–0.9%)',
     barPct: 0.7,
     highlight: true,
     tone: 'ice',
@@ -185,7 +185,7 @@ export interface SpecMatrixRow {
 export const SPEC_MATRIX_ROWS: readonly SpecMatrixRow[] = [
   {
     metric: 'Binary & Runtime Stack',
-    chalzwall: '856 KB portable Rust EXE',
+    chalzwall: '888 KB portable Rust EXE',
     webviewStacks: '.NET runtime + WebView2 + mpv',
     cefStacks: 'Bundled Chromium / CEF runtime',
   },
@@ -294,7 +294,7 @@ export const MASCOT_SUITE: readonly MascotSuiteItem[] = [
     src: '/brand/chalzwall-logo.png',
     role: 'App Emblem · System Tray · Window Icon',
     embeddedSymbol: 'include_bytes!("../assets/chalzwall-logo.png")',
-    description: 'Primary tray icon, taskbar badge, and library window identity compiled straight into the 856 KB executable.',
+    description: 'Primary tray icon, taskbar badge, and library window identity compiled straight into the 888 KB executable.',
   },
   {
     id: 'library',
@@ -333,12 +333,12 @@ export const MASCOT_SUITE: readonly MascotSuiteItem[] = [
 export const CARGO_MANIFEST_LINES = [
   '[package]',
   'name = "chalz-wall"',
-  'version = "0.1.1-beta"',
+  'version = "0.2.0"',
   'edition = "2021"',
   'license = "GPL-3.0-only"',
   '',
   '[profile.release]',
-  'opt-level = "s"       # 856 KB (876,544 B) single EXE',
+  'opt-level = "s"       # 888 KB (908,800 B) single EXE',
   'lto = "thin"          # Zero external DLLs or runtime',
   'codegen-units = 1',
   'strip = true',

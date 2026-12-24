@@ -4,7 +4,7 @@ resolver = "2"
 
 [package]
 name = "chalz-wall"
-version = "0.1.1-beta"
+version = "0.2.0"
 edition = "2021"
 license = "GPL-3.0-only"
 description = "Ultra-lightweight hardware-accelerated live wallpaper engine for Windows 10/11 in pure Rust"

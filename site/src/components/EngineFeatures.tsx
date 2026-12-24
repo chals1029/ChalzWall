@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Monitor, Shield, Sparkles } from 'lucide-react';
 import {
+  BINARY_STATS,
   CARGO_MANIFEST_LINES,
   MASCOT_SUITE,
   type FitMode,
@@ -202,7 +203,7 @@ export function EngineFeatures() {
               </span>
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-[#9EA6B5]">
-              All five custom mascots live inside the compiled 856 KB binary—no external icon folders or asset packs required.
+              All five custom mascots live inside the compiled {BINARY_STATS.exeSizeLabel} binary—no external icon folders or asset packs required.
             </p>
 
             <div

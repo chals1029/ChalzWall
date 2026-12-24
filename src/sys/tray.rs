@@ -28,11 +28,13 @@ const IDM_TOGGLE_STARTUP: usize = 1005;
 const IDM_QUIT: usize = 1006;
 const IDM_CHECK_UPDATES: usize = 1007;
 const IDM_INSTALL_UPDATE: usize = 1008;
+const IDM_NEXT_WALLPAPER: usize = 1009;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayCommand {
     OpenLibrary,
     AddVideo,
+    NextWallpaper,
     TogglePause,
     ToggleMute,
     ToggleStartup,
@@ -96,6 +98,7 @@ impl TrayIcon {
         paused: bool,
         muted: bool,
         startup: bool,
+        can_next: bool,
         update: UpdateTrayState<'_>,
     ) -> Option<TrayCommand> {
         unsafe {
@@ -105,6 +108,16 @@ impl TrayIcon {
 
             let _ = AppendMenuW(menu, MF_STRING, IDM_OPEN_LIBRARY, w!("Open Library"));
             let _ = AppendMenuW(menu, MF_STRING, IDM_ADD_VIDEO, w!("Add Video..."));
+            let _ = AppendMenuW(
+                menu,
+                if can_next {
+                    MF_STRING
+                } else {
+                    MF_STRING | MF_GRAYED
+                },
+                IDM_NEXT_WALLPAPER,
+                w!("Next Wallpaper"),
+            );
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             let _ = AppendMenuW(
                 menu,
@@ -160,6 +173,7 @@ impl TrayIcon {
             match cmd.0 as usize {
                 IDM_OPEN_LIBRARY => Some(TrayCommand::OpenLibrary),
                 IDM_ADD_VIDEO => Some(TrayCommand::AddVideo),
+                IDM_NEXT_WALLPAPER if can_next => Some(TrayCommand::NextWallpaper),
                 IDM_TOGGLE_PAUSE => Some(TrayCommand::TogglePause),
                 IDM_TOGGLE_MUTE => Some(TrayCommand::ToggleMute),
                 IDM_TOGGLE_STARTUP => Some(TrayCommand::ToggleStartup),
@@ -219,7 +233,7 @@ pub fn create_app_icon(size: u32) -> windows::core::Result<HICON> {
 }
 
 fn hicon_from_pbgra(size: i32, bgra: &[u8]) -> windows::core::Result<HICON> {
-    let mask_stride = ((size as usize + 15) / 16) * 2;
+    let mask_stride = (size as usize).div_ceil(16) * 2;
     let mask = vec![0u8; mask_stride * size as usize];
     unsafe {
         let hbm_color: HBITMAP = CreateBitmap(size, size, 1, 32, Some(bgra.as_ptr().cast()));
