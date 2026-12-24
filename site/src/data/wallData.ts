@@ -1,346 +1,430 @@
-export type WallpaperSceneId = 'borealis' | 'horizon' | 'caustics' | 'rain';
-export type FitMode = 'fill' | 'fit' | 'stretch';
-export type MonitorTarget = 'all' | 'primary' | 'display2';
-export type ProfileId = '1080p-closed' | '4k-dxva' | 'auto-paused';
-
-export interface WallpaperScene {
-  id: WallpaperSceneId;
-  filename: string;
-  title: string;
-  resolution: string;
-  codec: string;
-  decoderState: string;
-  accent: string;
-  previewGradient: string;
-}
-
-export const WALLPAPER_SCENES: readonly WallpaperScene[] = [
-  {
-    id: 'borealis',
-    filename: 'Borealis_Ridge_4K.mp4',
-    title: 'Borealis Ridge',
-    resolution: '3840×2160',
-    codec: 'H.265 DXVA',
-    decoderState: 'DXVA Ready',
-    accent: '#7CE4FF',
-    previewGradient: 'linear-gradient(145deg, #06131C 0%, #0C2534 52%, #08121B 100%)',
-  },
-  {
-    id: 'horizon',
-    filename: 'Cyber_Horizon_60fps.webm',
-    title: 'Cyber Horizon',
-    resolution: '2560×1440',
-    codec: 'VP9 DXVA',
-    decoderState: 'DXVA Ready',
-    accent: '#58B8FF',
-    previewGradient: 'linear-gradient(155deg, #070D17 0%, #0D2038 58%, #070B12 100%)',
-  },
-  {
-    id: 'caustics',
-    filename: 'Abyssal_Caustics_HDR.mov',
-    title: 'Abyssal Caustics',
-    resolution: '3840×2160',
-    codec: 'HEVC Main10',
-    decoderState: 'DXVA Ready',
-    accent: '#34D399',
-    previewGradient: 'linear-gradient(150deg, #041317 0%, #092B34 55%, #060E14 100%)',
-  },
-  {
-    id: 'rain',
-    filename: 'Midnight_Rain_Loop.mp4',
-    title: 'Midnight Rain',
-    resolution: '1920×1080',
-    codec: 'H.264 DXVA',
-    decoderState: 'DXVA Ready',
-    accent: '#9CC6E8',
-    previewGradient: 'linear-gradient(160deg, #090D14 0%, #141E2B 56%, #080A0F 100%)',
-  },
-] as const;
-
-export const BINARY_STATS = {
+export const WINDOWS_RELEASE = {
   version: 'v0.2.0',
-  exeBytes: 908_800,
-  exeSizeLabel: '888 KB',
-  exeSizeMbLabel: '0.87 MB',
+  sizeLabel: '888 KB',
+  sizeBytes: '908,800 B',
+  sizeMbLabel: '0.87 MB',
   sha256: '4AD7661326FC4E7660AE7E6286251A52DC0CF8E72225C4D2EA2182D4C66E2336',
-  downloadHref: '/ChalzWall.exe',
-  downloadFilename: 'ChalzWall.exe',
-  closedUiRam: '0 MB',
+  sha256Short: '4AD76613…E2336',
+  downloadUrl: 'https://github.com/chals1029/ChalzWall/releases/latest/download/ChalzWall.exe',
+  fileName: 'ChalzWall.exe',
+  repoUrl: 'https://github.com/chals1029/ChalzWall',
+  releaseUrl: 'https://github.com/chals1029/ChalzWall/releases/tag/v0.2.0',
+  releasesUrl: 'https://github.com/chals1029/ChalzWall/releases',
+  privacyUrl: 'https://github.com/chals1029/ChalzWall/blob/main/PRIVACY.md',
+  licenseUrl: 'https://github.com/chals1029/ChalzWall/blob/main/LICENSE',
   license: 'GPL-3.0-only',
-  repoHref: 'https://github.com/chals1029/ChalzWall',
-  releaseHref: 'https://github.com/chals1029/ChalzWall/releases/tag/v0.2.0',
-  licenseHref: 'https://github.com/chals1029/ChalzWall/blob/main/LICENSE',
-  chalzDockHref: 'https://chalzdock.vercel.app',
+  chalzDockUrl: 'https://chalzdock.vercel.app',
+  chalzDockRepoUrl: 'https://github.com/chals1029/ChalzDock',
 } as const;
 
-export interface VerifiedStateLane {
-  id: 'closed-ui' | 'portable-exe' | 'idle-1080p' | 'active-4k';
-  label: string;
-  tag: string;
-  valueLabel: string;
-  detailNote: string;
-  barPct: number;
-  highlight: boolean;
-  tone: 'emerald' | 'ice' | 'cyan' | 'slate';
-}
+export type ShowcaseTabId = 'library' | 'display' | 'power' | 'general';
 
-export const VERIFIED_STATE_LANES: readonly VerifiedStateLane[] = [
-  {
-    id: 'closed-ui',
-    label: 'Closed-UI Overhead',
-    tag: 'IDXGIDevice3::Trim()',
-    valueLabel: '0 MB',
-    detailNote: 'DComp swapchain, D2D bitmaps, and Shell thumbnails fully torn down on window close',
-    barPct: 0,
-    highlight: false,
-    tone: 'emerald',
-  },
-  {
-    id: 'portable-exe',
-    label: 'Single Portable Binary',
-    tag: 'Measured v0.2.0',
-    valueLabel: '888 KB (0.87 MB)',
-    detailNote: '0.87 MB vs ~100–150 MB 4K GPU decode buffers (~0.6–0.9%)',
-    barPct: 0.7,
-    highlight: true,
-    tone: 'ice',
-  },
-  {
-    id: 'idle-1080p',
-    label: '1080p / Idle Process RAM',
-    tag: 'Closed UI Target',
-    valueLabel: '~15–25 MB',
-    detailNote: '< 1% CPU working set with DXVA hardware surface presentation',
-    barPct: 16,
-    highlight: false,
-    tone: 'cyan',
-  },
-  {
-    id: 'active-4k',
-    label: '4K DXVA Active Buffers',
-    tag: 'GPU / Media Foundation',
-    valueLabel: '~100–150 MB GPU/MF',
-    detailNote: '~0–1% CPU via zero-copy IMFMediaEngine → ID3D11Texture2D pipeline',
-    barPct: 100,
-    highlight: false,
-    tone: 'slate',
-  },
-] as const;
-
-export interface OperatingProfile {
-  id: ProfileId;
-  label: string;
-  shortLabel: string;
-  ram: string;
-  closedUiOverhead: string;
-  cpu: string;
-  gpu: string;
-  childProcesses: string;
-  note: string;
-}
-
-export const OPERATING_PROFILES: readonly OperatingProfile[] = [
-  {
-    id: '1080p-closed',
-    label: '1080p / Closed UI',
-    shortLabel: '1080p / Closed UI',
-    ram: '~15–25 MB',
-    closedUiOverhead: '0 MB',
-    cpu: '< 1%',
-    gpu: 'Low DXVA',
-    childProcesses: '0',
-    note: 'Closing the library window tears down the DComp swapchain, D2D bitmaps, and thumbnails, then calls IDXGIDevice3::Trim().',
-  },
-  {
-    id: '4k-dxva',
-    label: '4K Hardware Decode',
-    shortLabel: '4K Hardware Decode',
-    ram: '~100–150 MB GPU/MF buffers',
-    closedUiOverhead: '0 MB',
-    cpu: '~0–1%',
-    gpu: 'DXVA Video Engine',
-    childProcesses: '0',
-    note: 'IMFMediaEngine decodes directly into an ID3D11Texture2D surface and composites straight onto the desktop DComp target.',
-  },
-  {
-    id: 'auto-paused',
-    label: 'Maximized / Game Auto-Pause',
-    shortLabel: 'Auto-Paused',
-    ram: '~15–25 MB',
-    closedUiOverhead: '0 MB',
-    cpu: '0%',
-    gpu: '0%',
-    childProcesses: '0',
-    note: 'Maximized, fullscreen, and battery (GetSystemPowerStatus) states are polled every 400 ms (with 4×4 WindowFromPoint Z-order sampling applied specifically to per-pixel UpdateLayeredWindow surfaces), while Session Lock pauses directly via WTSRegisterSessionNotification.',
-  },
-] as const;
-
-export interface SpecMatrixRow {
-  metric: string;
-  chalzwall: string;
-  webviewStacks: string;
-  cefStacks: string;
-}
-
-export const SPEC_MATRIX_ROWS: readonly SpecMatrixRow[] = [
-  {
-    metric: 'Binary & Runtime Stack',
-    chalzwall: '888 KB portable Rust EXE',
-    webviewStacks: '.NET runtime + WebView2 + mpv',
-    cefStacks: 'Bundled Chromium / CEF runtime',
-  },
-  {
-    metric: 'Closed-Window UI Overhead',
-    chalzwall: '0 MB (IDXGIDevice3::Trim)',
-    webviewStacks: 'Persistent managed UI / tray host',
-    cefStacks: 'Persistent CEF / tray helper host',
-  },
-  {
-    metric: 'Video Decode & Host',
-    chalzwall: 'Media Foundation DXVA + DComp',
-    webviewStacks: 'External mpv / WebView2 media pipeline',
-    cefStacks: 'Chromium compositor / DirectX bridge',
-  },
-  {
-    metric: 'Child Processes',
-    chalzwall: '0 child processes',
-    webviewStacks: 'Multiple helper & renderer processes',
-    cefStacks: 'Browser + GPU + renderer subprocesses',
-  },
-  {
-    metric: 'Win11 24H2+ Host Support',
-    chalzwall: 'Progman layered child + WorkerW',
-    webviewStacks: 'WorkerW / Progman window host',
-    cefStacks: 'WorkerW / Progman window host',
-  },
-  {
-    metric: 'Source & Licensing',
-    chalzwall: 'GPL-3.0-only (Open Source Rust)',
-    webviewStacks: 'Mixed managed + native stacks',
-    cefStacks: 'Proprietary or bundled web engines',
-  },
-] as const;
-
-export interface PipelineStage {
-  id: string;
-  step: string;
+export interface ShowcaseScreen {
+  id: ShowcaseTabId;
+  tabLabel: string;
   title: string;
-  modulePath: string;
-  shortDesc: string;
-  detail: string;
-  chips: readonly [string, string, string];
-}
-
-export const PIPELINE_STAGES: readonly PipelineStage[] = [
-  {
-    id: 'drop',
-    step: '01',
-    title: 'Drop Any Video',
-    modulePath: 'src/sys/thumbnails.rs · src/config.rs',
-    shortDesc: 'Local MP4, MOV, WebM, MKV, WMV, and M4V clips indexed on demand.',
-    detail:
-      'Pick a video via the native Win32 file dialog or save it in your local config. Thumbnails are extracted asynchronously through Windows Shell IShellItemImageFactory only while the window is open—then released cleanly on close.',
-    chips: ['MP4 · MOV · WebM · MKV · WMV · M4V', 'IShellItemImageFactory', '%LOCALAPPDATA%\\ChalzWall\\config.json'],
-  },
-  {
-    id: 'decode',
-    step: '02',
-    title: 'Zero-Copy DXVA Decode',
-    modulePath: 'src/media/player.rs',
-    shortDesc: 'Media Foundation hardware decode straight to GPU textures.',
-    detail:
-      'IMFMediaEngine binds directly to a multithreaded ID3D11Device via IMFDXGIDeviceManager. Frames stay on the GPU as ID3D11Texture2D surfaces with zero CPU readbacks and ~0–1% CPU usage.',
-    chips: ['IMFMediaEngine', 'IMFDXGIDeviceManager', 'ID3D11Texture2D (0 CPU copy)'],
-  },
-  {
-    id: 'host',
-    step: '03',
-    title: 'Native Desktop Layer',
-    modulePath: 'src/desktop/host.rs · src/gfx/dcomp.rs',
-    shortDesc: 'DirectComposition host behind desktop icons on Win10 & Win11 24H2+.',
-    detail:
-      'Probes Windows 11 24H2+ (Build ≥ 26100) raised Progman architecture where SHELLDLL_DefView lives under Progman, and seamlessly falls back to classic WorkerW on Windows 10 and earlier Win11 builds—restoring the desktop cleanly on exit.',
-    chips: ['Progman (Build ≥ 26100)', 'WorkerW fallback', 'IDCompositionTarget'],
-  },
-  {
-    id: 'guard',
-    step: '04',
-    title: 'Smart Guard & 0 MB Idle UI',
-    modulePath: 'src/sys/power_guard.rs · src/ui/library.rs',
-    shortDesc: '4×4 WindowFromPoint occlusion + Windows power/session guards, plus 0 MB idle UI.',
-    detail:
-      'Maximized, fullscreen, and battery (GetSystemPowerStatus) states are polled every 400 ms—with 4×4 WindowFromPoint Z-order sampling applied specifically to per-pixel UpdateLayeredWindow surfaces—while Session Lock pauses via WTSRegisterSessionNotification. Closing the library window drops DComp swapchains, D2D bitmaps, and thumbnails, then calls IDXGIDevice3::Trim().',
-    chips: [
-      '4×4 WindowFromPoint Z-order',
-      'GetSystemPowerStatus + WTSRegisterSessionNotification',
-      'IDXGIDevice3::Trim() → 0 MB',
-    ],
-  },
-] as const;
-
-export interface MascotSuiteItem {
-  id: 'logo' | 'library' | 'display' | 'power' | 'settings';
-  name: string;
+  eyebrow: string;
+  summary: string;
   src: string;
-  role: string;
-  embeddedSymbol: string;
-  description: string;
+  width: number;
+  height: number;
+  alt: string;
+  badge: string;
+  highlights: [string, string, string];
+  brandSrc: string;
 }
 
-export const MASCOT_SUITE: readonly MascotSuiteItem[] = [
-  {
-    id: 'logo',
-    name: 'ChalzWall Core',
-    src: '/brand/chalzwall-logo.png',
-    role: 'App Emblem · System Tray · Window Icon',
-    embeddedSymbol: 'include_bytes!("../assets/chalzwall-logo.png")',
-    description: 'Primary tray icon, taskbar badge, and library window identity compiled straight into the 888 KB executable.',
-  },
+export const SHOWCASE_SCREENS: ShowcaseScreen[] = [
   {
     id: 'library',
-    name: 'Library',
-    src: '/brand/chalzwall-icon-library.png',
-    role: 'Video Shelf & Thumbnail Indexer',
-    embeddedSymbol: 'include_bytes!("../assets/chalzwall-icon-library.png")',
-    description: 'Drives the 2×2 smoked-glass video shelf with on-demand Shell thumbnails that purge when the window closes.',
+    tabLabel: 'Library & Starter Hub',
+    title: 'Library & Curated Free 4K Starter Hub',
+    eyebrow: 'STA Thumbnailer · 100% Offline Engine',
+    summary:
+      'Drag and drop local videos into a smoked-glass shelf with an event-driven 0%-idle STA thumbnailer and 1-click links to free 4K wallpaper hubs.',
+    src: '/screens/chalzwall_library.png',
+    width: 896,
+    height: 596,
+    alt: 'ChalzWall v0.2.0 Library tab showing drag-and-drop video import, 25.0 MB live memory pill, and Curated Free 4K Wallpapers Starter Hub for MotionBgs, Pexels Videos, and Pixabay Videos',
+    badge: 'Zero Background Traffic',
+    highlights: [
+      'Local MP4, MOV, WebM, MKV, WMV & M4V import',
+      'Event-driven COM STA thumbnailer blocked at 0% idle',
+      'Curated MotionBgs, Pexels & Pixabay browser links',
+    ],
+    brandSrc: '/brand/chalzwall-icon-library.png',
   },
   {
     id: 'display',
-    name: 'Display',
-    src: '/brand/chalzwall-icon-display.png',
-    role: 'PerMonitorV2 Fit & Audio Controls',
-    embeddedSymbol: 'include_bytes!("../assets/chalzwall-icon-display.png")',
-    description: 'Controls Fill, Fit, and Stretch geometry, monitor targeting across multi-DPI displays, and per-clip volume.',
+    tabLabel: 'Display, Speed & Dimmer',
+    title: 'Playback Speed, 1×1 Dimmer & Playlist Rotation',
+    eyebrow: '0.25×–2.0× Native Rate · DirectComposition Scrim',
+    summary:
+      'Tune hardware volume, native Media Foundation playback speed, a zero-cost DirectComposition desktop dimmer, playlist auto-rotation, and per-monitor scaling.',
+    src: '/screens/chalzwall_display.png',
+    width: 896,
+    height: 596,
+    alt: 'ChalzWall v0.2.0 Display and Audio tab showing wallpaper volume, 0.25x to 2.0x playback speed presets, zero-cost DirectComposition desktop dimmer, playlist auto-rotation with shuffle, Fill/Fit/Stretch scaling, and monitor targeting',
+    badge: 'Zero-Shader 1×1 Scrim',
+    highlights: [
+      '0.25×–2.0× playback speed + 0–75% zero-cost dimmer',
+      'Playlist Auto-Rotation (Off / 15m / 30m / 60m) & Shuffle',
+      'Fill, Fit, or Stretch across All Monitors or single display',
+    ],
+    brandSrc: '/brand/chalzwall-icon-display.png',
   },
   {
     id: 'power',
-    name: 'Performance',
-    src: '/brand/chalzwall-icon-power.png',
-    role: 'PowerGuard & DXVA Telemetry',
-    embeddedSymbol: 'include_bytes!("../assets/chalzwall-icon-power.png")',
-    description: 'Monitors DXVA hardware decode state and triggers 0% GPU/CPU pauses on maximized apps, fullscreen games, battery, and session lock.',
+    tabLabel: 'Performance & Auto-Pause',
+    title: 'DXVA GPU Telemetry & Smart Auto-Pause',
+    eyebrow: '4×4 Z-Order Guard · IDXGIDevice3::Trim()',
+    summary:
+      'Inspect live memory and DXVA GPU status while auto-pausing decode within ~400 ms on maximized windows, fullscreen games, battery power, or session lock.',
+    src: '/screens/chalzwall_power.png',
+    width: 896,
+    height: 596,
+    alt: 'ChalzWall v0.2.0 Performance tab showing 25.9 MB open-UI telemetry, DXVA GPU decoder status, and Smart Auto-Pause toggles for maximized apps, fullscreen games, and battery power',
+    badge: '0 MB Closed-UI Trim',
+    highlights: [
+      '4×4 Z-order occlusion guard avoids false overlay pauses',
+      'Auto-pauses within ~400 ms (maximized, game, battery, lock)',
+      'Window close destroys swapchain + calls IDXGIDevice3::Trim()',
+    ],
+    brandSrc: '/brand/chalzwall-icon-power.png',
   },
   {
-    id: 'settings',
-    name: 'General',
-    src: '/brand/chalzwall-icon-settings.png',
-    role: 'Startup & Config Persistence',
-    embeddedSymbol: 'include_bytes!("../assets/chalzwall-icon-settings.png")',
-    description: 'Handles Windows startup registration, default mute state, config folder opening via ShellExecuteW, and clean exit.',
+    id: 'general',
+    tabLabel: 'General & Global Hotkeys',
+    title: 'Global Hotkeys & SHA-256 Self-Updater',
+    eyebrow: 'Ctrl+Shift+Alt+P / N · Atomic Rollback',
+    summary:
+      'Control Windows startup, default mute, toggleable global hotkeys, and 1-click SHA-256 verified GitHub Releases updates with automatic rollback.',
+    src: '/screens/chalzwall_general.png',
+    width: 896,
+    height: 596,
+    alt: 'ChalzWall v0.2.0 General Settings tab showing Up to Date v0.2.0 updater, auto-check toggle, Windows startup, default mute, global hotkeys Ctrl+Shift+Alt+P and N, and config folder access',
+    badge: 'SHA256SUMS Verified',
+    highlights: [
+      'Global hotkeys Ctrl+Shift+Alt+P (pause) & N (next)',
+      '1-click SHA-256 verified updater with automatic rollback',
+      'Launch silently at startup & open local config folder',
+    ],
+    brandSrc: '/brand/chalzwall-icon-settings.png',
   },
-] as const;
+];
 
-export const CARGO_MANIFEST_LINES = [
-  '[package]',
-  'name = "chalz-wall"',
-  'version = "0.2.0"',
-  'edition = "2021"',
-  'license = "GPL-3.0-only"',
-  '',
-  '[profile.release]',
-  'opt-level = "s"       # 888 KB (908,800 B) single EXE',
-  'lto = "thin"          # Zero external DLLs or runtime',
-  'codegen-units = 1',
-  'strip = true',
-  'panic = "abort"       # SHA-256 updater · ShellExecuteW only',
-] as const;
+export interface ShowcaseCallout {
+  label: string;
+  detail: string;
+}
+
+export const SHOWCASE_CALLOUTS: ShowcaseCallout[] = [
+  { label: 'Win11 24H2+ & Win10 Host', detail: 'Progman raised desktop + classic WorkerW fallback' },
+  { label: 'Zero-Copy DXVA Pipeline', detail: 'IMFMediaEngine straight to DirectComposition VRAM' },
+  { label: 'Active-Only Playlist Clock', detail: 'Rotation stopwatch freezes while paused or occluded' },
+  { label: '100% Offline Media Core', detail: 'MFSTARTUP_NOSOCKET with local non-remote drives' },
+  { label: 'Instant Tab & Close Keys', detail: '1–4 switches tabs; Esc trims UI swapchain to 0 MB' },
+  { label: 'No Shell Injection', detail: 'Native ShellExecuteW only — never cmd /c start' },
+];
+
+export interface BenchmarkSpecCard {
+  id: 'binary' | 'closed-ui' | 'auto-pause';
+  metricValue: number;
+  prefix?: string;
+  suffix: string;
+  title: string;
+  detail: string;
+  source: string;
+}
+
+export const BENCHMARK_SPEC_CARDS: BenchmarkSpecCard[] = [
+  {
+    id: 'binary',
+    metricValue: 888,
+    suffix: ' KB',
+    title: 'Single Portable Rust EXE',
+    detail: '908,800 bytes with all 5 mascots embedded and 0 child processes.',
+    source: 'ChalzWall.exe',
+  },
+  {
+    id: 'closed-ui',
+    metricValue: 0,
+    suffix: ' MB',
+    title: 'Closed-UI GPU Overhead',
+    detail: 'Destroys DComp swapchain, D2D bitmaps, and thumbnails, then calls IDXGIDevice3::Trim().',
+    source: 'src/main.rs · src/gfx/dcomp.rs',
+  },
+  {
+    id: 'auto-pause',
+    metricValue: 0,
+    prefix: '~',
+    suffix: '%',
+    title: 'Paused Playback Load',
+    detail: 'Suspends DXVA within ~400 ms on apps, games, battery, or lock; ~400 ms poll continues.',
+    source: 'src/sys/power_guard.rs',
+  },
+];
+
+export interface CompareLaneRow {
+  label: string;
+  chalz: string;
+  chalzPct: number;
+  webview: string;
+  webviewPct: number;
+  chromium: string;
+  chromiumPct: number;
+}
+
+export const BENCHMARKS_CLOSED: CompareLaneRow[] = [
+  {
+    label: 'Private Memory — Tray Idle (UI Closed + IDXGIDevice3::Trim)',
+    chalz: '~22–24 MB measured',
+    chalzPct: 10,
+    webview: '~90–140 MB (Illustrative)',
+    webviewPct: 50,
+    chromium: '~180–300 MB (Illustrative)',
+    chromiumPct: 96,
+  },
+];
+
+export const BENCHMARKS_OPEN: CompareLaneRow[] = [
+  {
+    label: 'Private Memory — Library UI Open (D2D / DirectComposition)',
+    chalz: '~24–31 MB measured',
+    chalzPct: 12,
+    webview: '~110–160 MB (Illustrative)',
+    webviewPct: 58,
+    chromium: '~200–320 MB (Illustrative)',
+    chromiumPct: 100,
+  },
+];
+
+export interface ArchSpecRow {
+  id: 'packaging' | 'lifecycle';
+  label: string;
+  chalz: string;
+  webview: string;
+  chromium: string;
+}
+
+export const ARCH_SPEC_ROWS_CLOSED: ArchSpecRow[] = [
+  {
+    id: 'packaging',
+    label: 'Packaging / Runtime',
+    chalz: '888 KB portable Rust EXE · 0 child processes',
+    webview: '~120+ MiB WebView2 / .NET + mpv (Illustrative)',
+    chromium: '~200+ MiB Chromium / CEF bundle (Illustrative)',
+  },
+  {
+    id: 'lifecycle',
+    label: 'Closed-UI & Idle Footprint',
+    chalz: '0 MB closed-UI GPU · ~22–24 MB private (23.94 MB sample)',
+    webview: 'Managed tray host + external player runtime',
+    chromium: 'Persistent browser + GPU subprocess tree',
+  },
+];
+
+export const ARCH_SPEC_ROWS_OPEN: ArchSpecRow[] = [
+  {
+    id: 'packaging',
+    label: 'UI Stack & Video Decode',
+    chalz: 'Native D2D/DComp + zero-copy IMFMediaEngine DXVA',
+    webview: 'WebView2 DOM UI + external mpv pipeline',
+    chromium: 'Chromium renderer + Blink/V8 compositor',
+  },
+  {
+    id: 'lifecycle',
+    label: 'Open-UI & Auto-Pause Behavior',
+    chalz: '~24–31 MB private · ~0% paused playback (~400 ms poll)',
+    webview: 'Retained managed GC heap + WebView2 cache',
+    chromium: 'Retained Chromium backing store in RAM',
+  },
+];
+
+export type ArchNodeId = 'root' | 'host' | 'dxva' | 'guard' | 'ui' | 'updater';
+
+export interface ArchSchematicNode {
+  id: ArchNodeId;
+  title: string;
+  shortLabel: string;
+  badge: string;
+  file: string;
+  primitive: string;
+  role: string;
+  mascotSrc: string;
+}
+
+export const ARCH_SCHEMATIC_NODES: ArchSchematicNode[] = [
+  {
+    id: 'root',
+    title: 'ChalzWall.exe Core Loop',
+    shortLabel: 'ChalzWall.exe',
+    badge: '888 KB Single EXE',
+    file: 'src/main.rs',
+    primitive: 'WndBridge · Single-Instance Mutex',
+    role: 'Re-entrancy-safe Win32 event loop orchestrating tray controls, lazy UI creation, and clean desktop restoration on exit.',
+    mascotSrc: '/brand/chalzwall-logo.png',
+  },
+  {
+    id: 'host',
+    title: 'Progman / WorkerW Desktop Host',
+    shortLabel: 'Progman / WorkerW Host',
+    badge: 'Win11 24H2+ & Win10',
+    file: 'src/desktop/host.rs',
+    primitive: 'SHELLDLL_DefView · WS_EX_LAYERED',
+    role: 'Detects SHELLDLL_DefView under Progman on Windows 11 24H2+ raised desktops, falls back to classic WorkerW on older builds, and restores cleanly.',
+    mascotSrc: '/brand/chalzwall-icon-display.png',
+  },
+  {
+    id: 'dxva',
+    title: 'IMFMediaEngine DXVA + 1×1 Dimmer',
+    shortLabel: 'IMFMediaEngine DXVA + Dimmer',
+    badge: 'Zero-Copy GPU · 0.25×–2.0×',
+    file: 'src/media/player.rs',
+    primitive: 'IMFDXGIDeviceManager · DComp 1×1',
+    role: 'Decodes frames straight into GPU memory via Direct3D 11 DXVA, composites through DirectComposition with Fill/Fit/Stretch, speed, and zero-shader 1×1 dimmer.',
+    mascotSrc: '/brand/chalzwall-icon-display.png',
+  },
+  {
+    id: 'guard',
+    title: '4×4 Z-Order Auto-Pause Guard',
+    shortLabel: '4×4 Z-Order Auto-Pause',
+    badge: '~400 ms · WTS Lock',
+    file: 'src/sys/power_guard.rs',
+    primitive: 'WindowFromPoint 4×4 · WTS · Power',
+    role: 'Suspends DXVA decode within ~400 ms on maximized windows (>=80% work area), fullscreen games, battery power, and immediately on WTS session lock.',
+    mascotSrc: '/brand/chalzwall-icon-power.png',
+  },
+  {
+    id: 'ui',
+    title: '0 MB Lazy UI + STA Thumbnailer',
+    shortLabel: '0 MB Lazy UI + STA Thumbs',
+    badge: 'IDXGIDevice3::Trim()',
+    file: 'src/main.rs · src/gfx/dcomp.rs · src/sys/thumbnails.rs',
+    primitive: 'D2D/DComp Window · MsgWait(INFINITE)',
+    role: 'Builds the 860×560 smoked-glass UI on demand, extracts thumbnails on a 0%-idle COM STA thread, and destroys swapchain + trims DXGI on close.',
+    mascotSrc: '/brand/chalzwall-icon-library.png',
+  },
+  {
+    id: 'updater',
+    title: 'SHA-256 Self-Updater + Playlist & Hotkeys',
+    shortLabel: 'SHA-256 Updater + Playlist & Hotkeys',
+    badge: 'Atomic Swap · Rollback',
+    file: 'src/sys/updater.rs · src/config.rs',
+    primitive: 'SHA256SUMS.txt · RegisterHotKey',
+    role: 'Verifies release binaries against SHA256SUMS.txt with automatic rollback, runs active-playback-only playlist rotation, and manages Ctrl+Shift+Alt+P/N.',
+    mascotSrc: '/brand/chalzwall-icon-settings.png',
+  },
+];
+
+export interface SuiteAppCard {
+  id: 'chalzwall' | 'chalzdock';
+  name: string;
+  tagline: string;
+  statusLabel: string;
+  isCurrent: boolean;
+  version: string;
+  stackNote: string;
+  summary: string;
+  highlights: [string, string, string];
+  primaryHref: string;
+  primaryLabel: string;
+  secondaryHref: string;
+  secondaryLabel: string;
+}
+
+export const SUITE_APPS: SuiteAppCard[] = [
+  {
+    id: 'chalzwall',
+    name: 'ChalzWall',
+    tagline: 'Pure-Rust Live Wallpaper Engine',
+    statusLabel: 'Active App',
+    isCurrent: true,
+    version: 'v0.2.0 · 888 KB EXE',
+    stackNote: 'Media Foundation DXVA · DirectComposition',
+    summary:
+      'Hardware-accelerated live video wallpapers behind Windows 10 & 11 icons with 0 MB closed-UI trim, desktop dimmer, playlist rotation, and 4×4 auto-pause.',
+    highlights: [
+      '~22–24 MB closed-UI private RAM · 0 child processes',
+      'Win11 24H2+ Progman + classic WorkerW host safety',
+      'Local-first GPL-3.0-only with zero telemetry',
+    ],
+    primaryHref: WINDOWS_RELEASE.downloadUrl,
+    primaryLabel: 'Download ChalzWall',
+    secondaryHref: WINDOWS_RELEASE.repoUrl,
+    secondaryLabel: 'GitHub',
+  },
+  {
+    id: 'chalzdock',
+    name: 'ChalzDock',
+    tagline: 'Native Rust Dock & Dynamic Island',
+    statusLabel: 'Companion App',
+    isCurrent: false,
+    version: 'Windows 10 & 11 · Pure Rust',
+    stackNote: 'Direct3D 11 HLSL Liquid Glass · Dynamic Island',
+    summary:
+      'Smoked obsidian Liquid Glass dock and 12-module Dynamic Island built in pure Rust with Floating App Exposé, QR Drop, DDC/CI displays, and zero Electron bloat.',
+    highlights: [
+      'Shared monochrome smoked-glass design language',
+      'Direct3D 11 HLSL shaders + 10s lazy surface reaping',
+      'Zero Chromium, WebView2, or .NET runtime overhead',
+    ],
+    primaryHref: WINDOWS_RELEASE.chalzDockUrl,
+    primaryLabel: 'Visit ChalzDock',
+    secondaryHref: WINDOWS_RELEASE.chalzDockRepoUrl,
+    secondaryLabel: 'GitHub',
+  },
+];
+
+export interface ShortcutGuarantee {
+  id: string;
+  category: string;
+  title: string;
+  shortcut?: string;
+  summary: string;
+}
+
+export const SHORTCUT_GUARANTEES: ShortcutGuarantee[] = [
+  {
+    id: 'pause-hotkey',
+    category: 'Global Hotkey',
+    title: 'Pause / Resume Wallpaper',
+    shortcut: 'Ctrl+Shift+Alt+P',
+    summary: 'Toggle hardware playback from anywhere on Windows; disable anytime in General.',
+  },
+  {
+    id: 'next-hotkey',
+    category: 'Global Hotkey',
+    title: 'Next Playlist Wallpaper',
+    shortcut: 'Ctrl+Shift+Alt+N',
+    summary: 'Jump sequentially or by Shuffle when 2+ clips are in your local library.',
+  },
+  {
+    id: 'tab-keys',
+    category: 'Library Window',
+    title: 'Instant Tab Navigation',
+    shortcut: '1 · 2 · 3 · 4',
+    summary: 'Switch between Library, Display, Performance, and General with zero delay.',
+  },
+  {
+    id: 'esc-trim',
+    category: '0 MB Idle UI',
+    title: 'Close & Trim Swapchain',
+    shortcut: 'Esc',
+    summary: 'Dismisses popovers first, then tears down the D2D/DComp window and trims DXGI.',
+  },
+  {
+    id: 'offline-core',
+    category: 'Privacy',
+    title: 'Offline-First Media Core',
+    shortcut: 'MFSTARTUP_NOSOCKET',
+    summary: 'Enforces local non-remote drives with zero analytics, accounts, or crash dumps.',
+  },
+  {
+    id: 'safe-win32',
+    category: 'Security',
+    title: 'Native Win32 Execution',
+    shortcut: 'ShellExecuteW',
+    summary: 'Opens folders and starter links directly via Win32 APIs — never cmd /c start.',
+  },
+];

@@ -12,6 +12,9 @@
     }
   ],
   "rewrites": [
-    { "source": "/((?!brand/|favicon\\.png|assets/|ChalzWall\\.exe).*)", "destination": "/index.html" }
+    {
+      "source": "/((?!ChalzWall\\.exe|robots\\.txt|brand/|screens/|favicon\\.png|assets/).*)",
+      "destination": "/index.html"
+    }
   ]
 }
